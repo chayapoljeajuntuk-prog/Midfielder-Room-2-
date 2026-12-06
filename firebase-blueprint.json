@@ -1,0 +1,230 @@
+{
+  "entities": {
+    "ClassroomSettings": {
+      "title": "ClassroomSettings",
+      "description": "Configuration for the classroom fund, PromptPay details, Treasurer PIN hash, and Google Drive folder.",
+      "type": "object",
+      "properties": {
+        "classroomName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "academicYear": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "defaultDutyFine": { "type": "number" },
+        "openingBalance": { "type": "number" },
+        "promptPayId": { "type": "string", "maxLength": 32 },
+        "promptPayName": { "type": "string", "maxLength": 100 },
+        "customQrDataUrl": { "type": "string", "maxLength": 250000 },
+        "driveFolderId": { "type": "string", "maxLength": 128 },
+        "treasurerPinHash": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "seeded": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "classroomName",
+        "academicYear",
+        "defaultDutyFine",
+        "openingBalance",
+        "promptPayId",
+        "promptPayName",
+        "customQrDataUrl",
+        "driveFolderId",
+        "treasurerPinHash",
+        "seeded",
+        "updatedAt"
+      ]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "A student enrolled in the classroom with duty schedule assignment and optional custom fine rate.",
+      "type": "object",
+      "properties": {
+        "number": { "type": "number" },
+        "prefix": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "nickname": { "type": "string", "maxLength": 40 },
+        "dutyDay": { "type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "none"] },
+        "useCustomFine": { "type": "boolean" },
+        "customFineAmount": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "number",
+        "prefix",
+        "firstName",
+        "lastName",
+        "nickname",
+        "dutyDay",
+        "useCustomFine",
+        "customFineAmount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FundRound": {
+      "title": "FundRound",
+      "description": "A classroom fund collection round with per-student fee, due date, category, and open/closed status.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "amountPerStudent": { "type": "number" },
+        "dueDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 20 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "title",
+        "amountPerStudent",
+        "dueDate",
+        "category",
+        "description",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FundPayment": {
+      "title": "FundPayment",
+      "description": "Student payment submission and treasurer verification record for a specific fund round.",
+      "type": "object",
+      "properties": {
+        "roundId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "studentId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "paymentMethod": { "type": "string", "enum": ["promptpay", "cash"] },
+        "payerAccountType": { "type": "string", "enum": ["self", "parent"] },
+        "payerAccountName": { "type": "string", "maxLength": 120 },
+        "transferDateTime": { "type": "string", "maxLength": 40 },
+        "slipDataUrl": { "type": "string", "maxLength": 350000 },
+        "driveFileId": { "type": "string", "maxLength": 128 },
+        "driveFileUrl": { "type": "string", "maxLength": 500 },
+        "driveFileName": { "type": "string", "maxLength": 200 },
+        "rejectReason": { "type": "string", "maxLength": 300 },
+        "submittedAt": { "type": "string", "maxLength": 40 },
+        "reviewedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "roundId",
+        "studentId",
+        "amount",
+        "status",
+        "paymentMethod",
+        "payerAccountType",
+        "payerAccountName",
+        "transferDateTime",
+        "slipDataUrl",
+        "driveFileId",
+        "driveFileUrl",
+        "driveFileName",
+        "rejectReason",
+        "submittedAt",
+        "reviewedAt"
+      ]
+    },
+    "DutyRecord": {
+      "title": "DutyRecord",
+      "description": "Daily classroom cleaning duty check-in record, automatic fine generation, and fine payment slip tracking.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 20 },
+        "dayOfWeek": { "type": "string", "enum": ["mon", "tue", "wed", "thu", "fri"] },
+        "studentId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["done", "missed", "swapped"] },
+        "swappedWithStudentId": { "type": "string", "maxLength": 128 },
+        "fineAmount": { "type": "number" },
+        "fineStatus": { "type": "string", "enum": ["none", "unpaid", "pending", "paid"] },
+        "paymentMethod": { "type": "string", "enum": ["none", "promptpay", "cash"] },
+        "payerAccountType": { "type": "string", "enum": ["none", "self", "parent"] },
+        "payerAccountName": { "type": "string", "maxLength": 120 },
+        "transferDateTime": { "type": "string", "maxLength": 40 },
+        "slipDataUrl": { "type": "string", "maxLength": 350000 },
+        "driveFileId": { "type": "string", "maxLength": 128 },
+        "driveFileUrl": { "type": "string", "maxLength": 500 },
+        "driveFileName": { "type": "string", "maxLength": 200 },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "date",
+        "dayOfWeek",
+        "studentId",
+        "status",
+        "swappedWithStudentId",
+        "fineAmount",
+        "fineStatus",
+        "paymentMethod",
+        "payerAccountType",
+        "payerAccountName",
+        "transferDateTime",
+        "slipDataUrl",
+        "driveFileId",
+        "driveFileUrl",
+        "driveFileName",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Classroom expense item with permanent receipt image evidence.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 20 },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "note": { "type": "string", "maxLength": 500 },
+        "receiptDataUrl": { "type": "string", "maxLength": 400000 },
+        "driveFileId": { "type": "string", "maxLength": 128 },
+        "driveFileUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "title",
+        "amount",
+        "category",
+        "date",
+        "recordedBy",
+        "note",
+        "receiptDataUrl",
+        "driveFileId",
+        "driveFileUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ClassroomSettings" },
+      "description": "Classroom configuration document (settingId = 'classroom')."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Student roster documents."
+    },
+    "/fund_rounds/{roundId}": {
+      "schema": { "$ref": "#/entities/FundRound" },
+      "description": "Fund collection rounds."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/FundPayment" },
+      "description": "Fund payment submissions and approvals."
+    },
+    "/duty_records/{recordId}": {
+      "schema": { "$ref": "#/entities/DutyRecord" },
+      "description": "Daily duty attendance logs and fine records."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Classroom expenses with permanent receipt evidence."
+    }
+  }
+}

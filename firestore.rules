@@ -1,0 +1,289 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isDateStr(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isNumInRange(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isSignedInVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedInVerified() && request.auth.token.email == 'chayapol.jeajuntuk@gmail.com';
+    }
+
+    // --- Validation Blueprints ---
+    function isValidSettings(data) {
+      return data.keys().hasAll([
+          'classroomName', 'academicYear', 'defaultDutyFine', 'openingBalance',
+          'promptPayId', 'promptPayName', 'customQrDataUrl', 'driveFolderId',
+          'treasurerPinHash', 'seeded', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'classroomName', 'academicYear', 'defaultDutyFine', 'openingBalance',
+          'promptPayId', 'promptPayName', 'customQrDataUrl', 'driveFolderId',
+          'treasurerPinHash', 'seeded', 'updatedAt'
+        ])
+        && isStr(data.classroomName, 1, 100)
+        && isStr(data.academicYear, 1, 20)
+        && isNumInRange(data.defaultDutyFine, 0, 100000)
+        && isNumInRange(data.openingBalance, -10000000, 10000000)
+        && isStr(data.promptPayId, 0, 32)
+        && isStr(data.promptPayName, 0, 100)
+        && isStr(data.customQrDataUrl, 0, 250000)
+        && isStr(data.driveFolderId, 0, 128)
+        && isStr(data.treasurerPinHash, 8, 128)
+        && data.seeded is bool
+        && isStr(data.updatedAt, 0, 40);
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll([
+          'number', 'prefix', 'firstName', 'lastName', 'nickname',
+          'dutyDay', 'useCustomFine', 'customFineAmount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'number', 'prefix', 'firstName', 'lastName', 'nickname',
+          'dutyDay', 'useCustomFine', 'customFineAmount', 'createdAt', 'updatedAt'
+        ])
+        && data.number is int && data.number >= 1 && data.number <= 999
+        && isStr(data.prefix, 1, 30)
+        && isStr(data.firstName, 1, 80)
+        && isStr(data.lastName, 1, 80)
+        && isStr(data.nickname, 0, 40)
+        && data.dutyDay in ['mon', 'tue', 'wed', 'thu', 'fri', 'none']
+        && data.useCustomFine is bool
+        && isNumInRange(data.customFineAmount, 0, 100000)
+        && isStr(data.createdAt, 0, 40)
+        && isStr(data.updatedAt, 0, 40);
+    }
+
+    function isValidFundRound(data) {
+      return data.keys().hasAll([
+          'title', 'amountPerStudent', 'dueDate', 'category',
+          'description', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'amountPerStudent', 'dueDate', 'category',
+          'description', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isStr(data.title, 1, 120)
+        && isNumInRange(data.amountPerStudent, 1, 1000000)
+        && isDateStr(data.dueDate)
+        && isStr(data.category, 1, 60)
+        && isStr(data.description, 0, 500)
+        && data.status in ['open', 'closed']
+        && isStr(data.createdAt, 0, 40)
+        && isStr(data.updatedAt, 0, 40);
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'roundId', 'studentId', 'amount', 'status', 'paymentMethod',
+          'payerAccountType', 'payerAccountName', 'transferDateTime',
+          'slipDataUrl', 'driveFileId', 'driveFileUrl', 'driveFileName',
+          'rejectReason', 'submittedAt', 'reviewedAt'
+        ])
+        && data.keys().hasOnly([
+          'roundId', 'studentId', 'amount', 'status', 'paymentMethod',
+          'payerAccountType', 'payerAccountName', 'transferDateTime',
+          'slipDataUrl', 'driveFileId', 'driveFileUrl', 'driveFileName',
+          'rejectReason', 'submittedAt', 'reviewedAt'
+        ])
+        && isValidId(data.roundId)
+        && isValidId(data.studentId)
+        && isNumInRange(data.amount, 0, 1000000)
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.paymentMethod in ['promptpay', 'cash']
+        && data.payerAccountType in ['self', 'parent']
+        && isStr(data.payerAccountName, 0, 120)
+        && isStr(data.transferDateTime, 0, 40)
+        && isStr(data.slipDataUrl, 0, 350000)
+        && isStr(data.driveFileId, 0, 128)
+        && isStr(data.driveFileUrl, 0, 500)
+        && isStr(data.driveFileName, 0, 200)
+        && isStr(data.rejectReason, 0, 300)
+        && isStr(data.submittedAt, 0, 40)
+        && isStr(data.reviewedAt, 0, 40);
+    }
+
+    function isValidDutyRecord(data) {
+      return data.keys().hasAll([
+          'date', 'dayOfWeek', 'studentId', 'status', 'swappedWithStudentId',
+          'fineAmount', 'fineStatus', 'paymentMethod', 'payerAccountType',
+          'payerAccountName', 'transferDateTime', 'slipDataUrl', 'driveFileId',
+          'driveFileUrl', 'driveFileName', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'date', 'dayOfWeek', 'studentId', 'status', 'swappedWithStudentId',
+          'fineAmount', 'fineStatus', 'paymentMethod', 'payerAccountType',
+          'payerAccountName', 'transferDateTime', 'slipDataUrl', 'driveFileId',
+          'driveFileUrl', 'driveFileName', 'note', 'createdAt', 'updatedAt'
+        ])
+        && isDateStr(data.date)
+        && data.dayOfWeek in ['mon', 'tue', 'wed', 'thu', 'fri']
+        && isValidId(data.studentId)
+        && data.status in ['done', 'missed', 'swapped']
+        && (data.swappedWithStudentId == '' || isValidId(data.swappedWithStudentId))
+        && isNumInRange(data.fineAmount, 0, 100000)
+        && data.fineStatus in ['none', 'unpaid', 'pending', 'paid']
+        && data.paymentMethod in ['none', 'promptpay', 'cash']
+        && data.payerAccountType in ['none', 'self', 'parent']
+        && isStr(data.payerAccountName, 0, 120)
+        && isStr(data.transferDateTime, 0, 40)
+        && isStr(data.slipDataUrl, 0, 350000)
+        && isStr(data.driveFileId, 0, 128)
+        && isStr(data.driveFileUrl, 0, 500)
+        && isStr(data.driveFileName, 0, 200)
+        && isStr(data.note, 0, 300)
+        && isStr(data.createdAt, 0, 40)
+        && isStr(data.updatedAt, 0, 40);
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll([
+          'title', 'amount', 'category', 'date', 'recordedBy',
+          'note', 'receiptDataUrl', 'driveFileId', 'driveFileUrl',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'amount', 'category', 'date', 'recordedBy',
+          'note', 'receiptDataUrl', 'driveFileId', 'driveFileUrl',
+          'createdAt', 'updatedAt'
+        ])
+        && isStr(data.title, 1, 140)
+        && isNumInRange(data.amount, 0.01, 10000000)
+        && isStr(data.category, 1, 60)
+        && isDateStr(data.date)
+        && isStr(data.recordedBy, 1, 100)
+        && isStr(data.note, 0, 500)
+        && isStr(data.receiptDataUrl, 0, 400000)
+        && isStr(data.driveFileId, 0, 128)
+        && isStr(data.driveFileUrl, 0, 500)
+        && isStr(data.createdAt, 0, 40)
+        && isStr(data.updatedAt, 0, 40);
+    }
+
+    // Startup connectivity check document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Classroom Settings
+    match /settings/{settingId} {
+      allow get: if settingId == 'classroom';
+      allow create, update: if settingId == 'classroom'
+        && isValidSettings(incoming());
+      allow delete: if settingId == 'classroom' && isBootstrappedAdmin();
+    }
+
+    // Students Roster
+    match /students/{studentId} {
+      allow get: if isValidId(studentId);
+      allow list: if resource.data.number >= 1;
+      allow create: if isValidId(studentId) && isValidStudent(incoming());
+      allow update: if isValidId(studentId)
+        && isValidStudent(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'number', 'prefix', 'firstName', 'lastName', 'nickname',
+          'dutyDay', 'useCustomFine', 'customFineAmount', 'updatedAt'
+        ]);
+      allow delete: if isValidId(studentId);
+    }
+
+    // Fund Collection Rounds
+    match /fund_rounds/{roundId} {
+      allow get: if isValidId(roundId);
+      allow list: if resource.data.status in ['open', 'closed'];
+      allow create: if isValidId(roundId) && isValidFundRound(incoming());
+      allow update: if isValidId(roundId)
+        && isValidFundRound(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'amountPerStudent', 'dueDate', 'category',
+          'description', 'status', 'updatedAt'
+        ]);
+      allow delete: if isValidId(roundId);
+    }
+
+    // Fund Payments
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId);
+      allow list: if resource.data.status in ['pending', 'approved', 'rejected'];
+      allow create: if isValidId(paymentId) && isValidPayment(incoming());
+      allow update: if isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().roundId == existing().roundId
+        && incoming().studentId == existing().studentId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'amount', 'status', 'paymentMethod', 'payerAccountType',
+          'payerAccountName', 'transferDateTime', 'slipDataUrl',
+          'driveFileId', 'driveFileUrl', 'driveFileName',
+          'rejectReason', 'submittedAt', 'reviewedAt'
+        ]);
+      allow delete: if isValidId(paymentId);
+    }
+
+    // Duty Attendance & Fine Records
+    match /duty_records/{recordId} {
+      allow get: if isValidId(recordId);
+      allow list: if resource.data.status in ['done', 'missed', 'swapped'];
+      allow create: if isValidId(recordId) && isValidDutyRecord(incoming());
+      allow update: if isValidId(recordId)
+        && isValidDutyRecord(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'dayOfWeek', 'studentId', 'status', 'swappedWithStudentId',
+          'fineAmount', 'fineStatus', 'paymentMethod', 'payerAccountType',
+          'payerAccountName', 'transferDateTime', 'slipDataUrl', 'driveFileId',
+          'driveFileUrl', 'driveFileName', 'note', 'updatedAt'
+        ]);
+      allow delete: if isValidId(recordId);
+    }
+
+    // Classroom Expenses (Permanent receipt evidence)
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId);
+      allow list: if resource.data.amount > 0;
+      allow create: if isValidId(expenseId) && isValidExpense(incoming());
+      allow update: if isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'amount', 'category', 'date', 'recordedBy',
+          'note', 'receiptDataUrl', 'driveFileId', 'driveFileUrl', 'updatedAt'
+        ]);
+      allow delete: if isValidId(expenseId);
+    }
+  }
+}
