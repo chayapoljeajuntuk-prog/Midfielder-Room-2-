@@ -1,6 +1,5 @@
 {
   "name": "กองกลองห้อง2",
   "description": "ระบบบริหารจัดการเงินกองกลางและตารางเวรประจำวันของห้องเรียน แบบเรียลไทม์ด้วย Firebase Firestore และเชื่อมต่อ Google Drive",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "requestFramePermissions": []
 }

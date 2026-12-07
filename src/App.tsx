@@ -166,7 +166,7 @@ export default function App() {
       imageUrl?: string,
       driveUrl?: string,
       subtitle?: string,
-      isLoading = false,
+      loadingFlag?: boolean,
     ) => {
       const requestSeq = ++proofRequestSeqRef.current;
 
@@ -223,7 +223,7 @@ export default function App() {
         imageUrl,
         driveUrl,
         subtitle,
-        loading: isLoading,
+        loading: loadingFlag ?? false,
       });
     },
     [],

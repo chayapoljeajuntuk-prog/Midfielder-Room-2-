@@ -171,7 +171,7 @@ export function ImageViewerModal({
               alt={title}
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
-              className="max-h-[60vh] w-auto rounded-xl object-contain"
+              className="max-h-[55vh] w-auto rounded-xl object-contain"
             />
           </div>
         ) : (
@@ -186,16 +186,16 @@ export function ImageViewerModal({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
           {driveFileUrl ? (
             <a
               href={driveFileUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-500/25 text-sm font-medium transition-colors"
+              className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-500/25 text-sm font-medium transition-colors whitespace-nowrap shrink-0"
             >
               <ExternalLink className="w-4 h-4" />
-              เปิดดูไฟล์ต้นฉบับบน Google Drive
+              เปิดดูบน Google Drive
             </a>
           ) : (
             <span />

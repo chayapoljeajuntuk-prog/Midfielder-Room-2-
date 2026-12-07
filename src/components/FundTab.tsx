@@ -57,7 +57,12 @@ interface FundTabProps {
   isTreasurer: boolean;
   driveAccessToken: string | null;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
-  onViewProof: (title: string, imageUrl?: string, driveUrl?: string, subtitle?: string) => void;
+  onViewProof: (
+    title: string,
+    imageUrl?: string,
+    driveUrl?: string,
+    subtitle?: string,
+  ) => void;
   onGoToHistory?: () => void;
 }
 

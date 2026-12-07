@@ -106,6 +106,33 @@ service cloud.firestore {
         && isStr(data.updatedAt, 0, 40);
     }
 
+    function isValidSlipAiVerification(v) {
+      return v is map
+        && v.keys().hasAll([
+          'verdict', 'isSlip', 'bankName', 'extractedAmount', 'amountMatched',
+          'receiverName', 'receiverMatched', 'senderName', 'transferDateTime',
+          'slipRef', 'duplicateOf', 'summary', 'checkedAt'
+        ])
+        && v.keys().hasOnly([
+          'verdict', 'isSlip', 'bankName', 'extractedAmount', 'amountMatched',
+          'receiverName', 'receiverMatched', 'senderName', 'transferDateTime',
+          'slipRef', 'duplicateOf', 'summary', 'checkedAt'
+        ])
+        && v.verdict in ['pass', 'warning', 'fail']
+        && v.isSlip is bool
+        && isStr(v.bankName, 0, 60)
+        && (v.extractedAmount == null || isNumInRange(v.extractedAmount, 0, 10000000))
+        && v.amountMatched is bool
+        && isStr(v.receiverName, 0, 120)
+        && v.receiverMatched is bool
+        && isStr(v.senderName, 0, 120)
+        && isStr(v.transferDateTime, 0, 40)
+        && isStr(v.slipRef, 0, 80)
+        && isStr(v.duplicateOf, 0, 120)
+        && isStr(v.summary, 0, 240)
+        && isStr(v.checkedAt, 0, 40);
+    }
+
     function isValidPayment(data) {
       return data.keys().hasAll([
           'roundId', 'studentId', 'amount', 'status', 'paymentMethod',
@@ -117,7 +144,7 @@ service cloud.firestore {
           'roundId', 'studentId', 'amount', 'status', 'paymentMethod',
           'payerAccountType', 'payerAccountName', 'transferDateTime',
           'slipDataUrl', 'driveFileId', 'driveFileUrl', 'driveFileName',
-          'rejectReason', 'submittedAt', 'reviewedAt'
+          'rejectReason', 'submittedAt', 'reviewedAt', 'aiVerification'
         ])
         && isValidId(data.roundId)
         && isValidId(data.studentId)
@@ -133,7 +160,8 @@ service cloud.firestore {
         && isStr(data.driveFileName, 0, 200)
         && isStr(data.rejectReason, 0, 300)
         && isStr(data.submittedAt, 0, 40)
-        && isStr(data.reviewedAt, 0, 40);
+        && isStr(data.reviewedAt, 0, 40)
+        && (!('aiVerification' in data) || isValidSlipAiVerification(data.aiVerification));
     }
 
     function isValidDutyRecord(data) {
@@ -147,7 +175,8 @@ service cloud.firestore {
           'date', 'dayOfWeek', 'studentId', 'status', 'swappedWithStudentId',
           'fineAmount', 'fineStatus', 'paymentMethod', 'payerAccountType',
           'payerAccountName', 'transferDateTime', 'slipDataUrl', 'driveFileId',
-          'driveFileUrl', 'driveFileName', 'note', 'createdAt', 'updatedAt'
+          'driveFileUrl', 'driveFileName', 'note', 'createdAt', 'updatedAt',
+          'aiVerification'
         ])
         && isDateStr(data.date)
         && data.dayOfWeek in ['mon', 'tue', 'wed', 'thu', 'fri']
@@ -166,7 +195,8 @@ service cloud.firestore {
         && isStr(data.driveFileName, 0, 200)
         && isStr(data.note, 0, 300)
         && isStr(data.createdAt, 0, 40)
-        && isStr(data.updatedAt, 0, 40);
+        && isStr(data.updatedAt, 0, 40)
+        && (!('aiVerification' in data) || isValidSlipAiVerification(data.aiVerification));
     }
 
     function isValidExpense(data) {
@@ -249,7 +279,7 @@ service cloud.firestore {
           'amount', 'status', 'paymentMethod', 'payerAccountType',
           'payerAccountName', 'transferDateTime', 'slipDataUrl',
           'driveFileId', 'driveFileUrl', 'driveFileName',
-          'rejectReason', 'submittedAt', 'reviewedAt'
+          'rejectReason', 'submittedAt', 'reviewedAt', 'aiVerification'
         ]);
       allow delete: if isValidId(paymentId);
     }
@@ -266,7 +296,7 @@ service cloud.firestore {
           'date', 'dayOfWeek', 'studentId', 'status', 'swappedWithStudentId',
           'fineAmount', 'fineStatus', 'paymentMethod', 'payerAccountType',
           'payerAccountName', 'transferDateTime', 'slipDataUrl', 'driveFileId',
-          'driveFileUrl', 'driveFileName', 'note', 'updatedAt'
+          'driveFileUrl', 'driveFileName', 'note', 'updatedAt', 'aiVerification'
         ]);
       allow delete: if isValidId(recordId);
     }

@@ -347,8 +347,8 @@ export function PaymentSlipModal({
         </div>
 
         {/* Slip Upload with auto compression */}
-        <div>
-          <label htmlFor="slip-file-input" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
+        <div className="space-y-2.5">
+          <label htmlFor="slip-file-input" className="block text-sm font-medium text-slate-700 dark:text-slate-200">
             แนบรูปสลิปการโอนเงิน {paymentMethod === 'cash' && '(ไม่บังคับสำหรับเงินสด)'}
           </label>
           <label
@@ -389,7 +389,7 @@ export function PaymentSlipModal({
                 <ImagePlus className="w-6 h-6 text-sky-500 dark:text-sky-400" />
                 <span className="text-sm font-medium text-slate-700 dark:text-slate-200">เลือกรูปสลิปจากเครื่อง</span>
                 <span className="text-xs text-slate-500 dark:text-slate-400">
-                  ระบบจะย่อและบีบอัดขนาดให้เล็กลงอัตโนมัติ โดยยังคงความคมชัดให้อ่านรายละเอียดได้ครบ
+                  ระบบจะย่อขนาดภาพให้อัตโนมัติเพื่อความรวดเร็วและประหยัดพื้นที่
                 </span>
               </div>
             )}

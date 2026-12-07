@@ -85,6 +85,41 @@
         "updatedAt"
       ]
     },
+    "SlipAiVerification": {
+      "title": "SlipAiVerification",
+      "description": "Compact AI slip pre-check verification summary produced from Gemini Vision extraction and deterministic classroom checks.",
+      "type": "object",
+      "properties": {
+        "verdict": { "type": "string", "enum": ["pass", "warning", "fail"] },
+        "isSlip": { "type": "boolean" },
+        "bankName": { "type": "string", "maxLength": 60 },
+        "extractedAmount": { "type": "number" },
+        "amountMatched": { "type": "boolean" },
+        "receiverName": { "type": "string", "maxLength": 120 },
+        "receiverMatched": { "type": "boolean" },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "transferDateTime": { "type": "string", "maxLength": 40 },
+        "slipRef": { "type": "string", "maxLength": 80 },
+        "duplicateOf": { "type": "string", "maxLength": 120 },
+        "summary": { "type": "string", "maxLength": 240 },
+        "checkedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "verdict",
+        "isSlip",
+        "bankName",
+        "extractedAmount",
+        "amountMatched",
+        "receiverName",
+        "receiverMatched",
+        "senderName",
+        "transferDateTime",
+        "slipRef",
+        "duplicateOf",
+        "summary",
+        "checkedAt"
+      ]
+    },
     "FundPayment": {
       "title": "FundPayment",
       "description": "Student payment submission and treasurer verification record for a specific fund round.",
@@ -104,7 +139,8 @@
         "driveFileName": { "type": "string", "maxLength": 200 },
         "rejectReason": { "type": "string", "maxLength": 300 },
         "submittedAt": { "type": "string", "maxLength": 40 },
-        "reviewedAt": { "type": "string", "maxLength": 40 }
+        "reviewedAt": { "type": "string", "maxLength": 40 },
+        "aiVerification": { "$ref": "#/entities/SlipAiVerification" }
       },
       "required": [
         "roundId",
@@ -146,7 +182,8 @@
         "driveFileName": { "type": "string", "maxLength": 200 },
         "note": { "type": "string", "maxLength": 300 },
         "createdAt": { "type": "string", "maxLength": 40 },
-        "updatedAt": { "type": "string", "maxLength": 40 }
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "aiVerification": { "$ref": "#/entities/SlipAiVerification" }
       },
       "required": [
         "date",

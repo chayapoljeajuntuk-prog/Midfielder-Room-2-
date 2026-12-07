@@ -49,7 +49,12 @@ interface DutyTabProps {
   isTreasurer: boolean;
   driveAccessToken: string | null;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
-  onViewProof: (title: string, imageUrl?: string, driveUrl?: string, subtitle?: string) => void;
+  onViewProof: (
+    title: string,
+    imageUrl?: string,
+    driveUrl?: string,
+    subtitle?: string,
+  ) => void;
 }
 
 const DAY_COLORS: Record<ActiveDutyDay, string> = {
