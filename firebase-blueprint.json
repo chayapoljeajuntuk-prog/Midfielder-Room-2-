@@ -199,12 +199,62 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ClassroomSnapshotCache": {
+      "title": "ClassroomSnapshotCache",
+      "description": "Compact single-document real-time active snapshot bundling classroom settings, students, rounds, active-round payments, duty records, expenses, and archived summary totals to minimize Firestore Enterprise read units.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "archiveUpdatedAt": { "type": "string", "maxLength": 40 },
+        "archivedSummary": {
+          "type": "object",
+          "properties": {
+            "archivedRoundCount": { "type": "number" },
+            "archivedPaymentCount": { "type": "number" },
+            "archivedCollectedFundIncome": { "type": "number" },
+            "archivedUnpaidFundAmount": { "type": "number" }
+          }
+        },
+        "settings": { "$ref": "#/entities/ClassroomSettings" },
+        "students": { "type": "array" },
+        "fundRounds": { "type": "array" },
+        "payments": { "type": "array" },
+        "dutyRecords": { "type": "array" },
+        "expenses": { "type": "array" }
+      },
+      "required": [
+        "version",
+        "updatedAt",
+        "settings",
+        "students",
+        "fundRounds",
+        "payments",
+        "dutyRecords",
+        "expenses"
+      ]
+    },
+    "ClassroomArchiveCache": {
+      "title": "ClassroomArchiveCache",
+      "description": "On-demand archive document storing lightweight payment records for closed/completed fund rounds, loaded only when opening History or Settings.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "payments": { "type": "array" }
+      },
+      "required": ["version", "updatedAt", "payments"]
     }
   },
   "firestore": {
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/ClassroomSettings" },
       "description": "Classroom configuration document (settingId = 'classroom')."
+    },
+    "/public_cache/{cacheId}": {
+      "schema": { "$ref": "#/entities/ClassroomSnapshotCache" },
+      "description": "Quota-optimized read cache documents ('classroom_snapshot' for real-time active state, 'classroom_archive' for on-demand closed-round payments)."
     },
     "/students/{studentId}": {
       "schema": { "$ref": "#/entities/Student" },

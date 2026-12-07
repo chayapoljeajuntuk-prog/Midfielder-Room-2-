@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   AlertTriangle,
+  CheckCircle2,
   CloudUpload,
   Database,
   Download,
+  ExternalLink,
   Eye,
   FileSpreadsheet,
   FolderOpen,
+  FolderTree,
   HardDrive,
   ImagePlus,
   Loader2,
@@ -16,6 +19,7 @@ import {
   RotateCcw,
   Save,
   ShieldAlert,
+  Square,
   Trash2,
 } from 'lucide-react';
 import {
@@ -45,15 +49,29 @@ import {
   SLIP_COMPRESS_PRESET,
 } from '../utils/imageCompress';
 import {
+  buildSlipMigrationPlan,
+  DRIVE_ROOT_CATEGORIES,
+} from '../utils/driveOrganizer';
+import {
+  clearDriveFolderCache,
   deleteDriveFile,
   fetchDriveFilePreviewBlobUrl,
   listDriveFolderFiles,
-  uploadJsonBackupToDrive,
+  uploadOrganizedBackupToDrive,
+  uploadOrganizedImageToDrive,
 } from '../services/driveService';
 import {
+  fetchCanonicalDutySlip,
+  fetchCanonicalExpenseReceipt,
+  fetchCanonicalPaymentSlip,
+  LAZY_SLIP_MARKER,
   restoreFromBackupBundle,
   saveClassroomSettings,
+  upsertDutyRecord,
+  upsertExpense,
+  upsertFundPayment,
   wipeClassroomData,
+  writeClassroomSnapshotNow,
 } from '../services/firestoreService';
 import { ConfirmModal, Modal } from './CommonModals';
 
@@ -126,10 +144,35 @@ export function SettingsTab({
   const [deletingDriveFile, setDeletingDriveFile] = useState<DriveFileItem | null>(null);
   const [deletingDriveBusy, setDeletingDriveBusy] = useState(false);
 
+  // Bulk Slip Organizer / Migration to Google Drive
+  const [confirmMigrateOpen, setConfirmMigrateOpen] = useState(false);
+  const [migratingSlips, setMigratingSlips] = useState(false);
+  const [migrationProgress, setMigrationProgress] = useState<{
+    done: number;
+    total: number;
+    succeeded: number;
+    failed: number;
+    currentLabel: string;
+    currentFolder: string;
+  } | null>(null);
+  const cancelMigrationRef = useRef(false);
+
   // High-Security Wipe Modal
   const [wipeMode, setWipeMode] = useState<'financial_only' | 'all' | null>(null);
   const [wipeConfirmText, setWipeConfirmText] = useState('');
   const [wipingBusy, setWipingBusy] = useState(false);
+
+  const migrationPlan = useMemo(
+    () =>
+      buildSlipMigrationPlan({
+        students,
+        fundRounds,
+        payments,
+        dutyRecords,
+        expenses,
+      }),
+    [students, fundRounds, payments, dutyRecords, expenses],
+  );
 
   useEffect(() => {
     setForm((prev) => ({
@@ -174,9 +217,15 @@ export function SettingsTab({
     settings,
     students,
     fundRounds,
-    payments,
-    dutyRecords,
-    expenses,
+    payments: payments.map((p) =>
+      p.slipDataUrl === LAZY_SLIP_MARKER ? { ...p, slipDataUrl: '' } : p,
+    ),
+    dutyRecords: dutyRecords.map((d) =>
+      d.slipDataUrl === LAZY_SLIP_MARKER ? { ...d, slipDataUrl: '' } : d,
+    ),
+    expenses: expenses.map((e) =>
+      e.receiptDataUrl === LAZY_SLIP_MARKER ? { ...e, receiptDataUrl: '' } : e,
+    ),
   });
 
   const handleDownloadJsonBackup = () => {
@@ -194,19 +243,255 @@ export function SettingsTab({
     setBackingUpDrive(true);
     try {
       const bundle = buildBackupBundle();
-      const fileName = `backup_kongklang_room2_${formatThaiBuddhistDate(getTodayIsoDate()).replace(/\//g, '-')}.json`;
-      await uploadJsonBackupToDrive(
-        driveAccessToken,
-        form.driveFolderId || settings.driveFolderId,
-        fileName,
-        bundle,
+      const uploaded = await uploadOrganizedBackupToDrive({
+        accessToken: driveAccessToken,
+        rootFolderId: form.driveFolderId || settings.driveFolderId,
+        classroomName: form.classroomName || settings.classroomName,
+        data: bundle,
+        isoDate: getTodayIsoDate(),
+      });
+      onNotify(
+        'success',
+        `สำรองข้อมูลไฟล์ ${uploaded.name} เข้าโฟลเดอร์ ${uploaded.folderPathLabel || DRIVE_ROOT_CATEGORIES.BACKUP} เรียบร้อยแล้ว`,
       );
-      onNotify('success', `สำรองข้อมูลไฟล์ ${fileName} เข้า Google Drive เรียบร้อยแล้ว`);
       loadDriveFiles();
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'สำรองข้อมูลเข้า Google Drive ไม่สำเร็จ');
     } finally {
       setBackingUpDrive(false);
+    }
+  };
+
+  const handleConfirmMigrateSlipsToDrive = async () => {
+    if (!driveAccessToken) {
+      setConfirmMigrateOpen(false);
+      onNotify('info', 'กรุณาเข้าสู่ระบบ Google Drive ก่อนย้ายสลิป');
+      return;
+    }
+    const itemsSnapshot = [...migrationPlan.items];
+    if (itemsSnapshot.length === 0) {
+      setConfirmMigrateOpen(false);
+      return;
+    }
+
+    setConfirmMigrateOpen(false);
+    setMigratingSlips(true);
+    cancelMigrationRef.current = false;
+    clearDriveFolderCache();
+
+    const rootFolderId = (form.driveFolderId || settings.driveFolderId || '').trim();
+    const roomName = (form.classroomName || settings.classroomName || 'กองกลางห้อง2').trim();
+
+    let succeeded = 0;
+    let failed = 0;
+    let lastError = '';
+    const nextPayments = [...payments];
+    const nextDutyRecords = [...dutyRecords];
+    const nextExpenses = [...expenses];
+
+    const flushSnapshot = async () => {
+      try {
+        await writeClassroomSnapshotNow({
+          settings,
+          students,
+          fundRounds,
+          payments: nextPayments,
+          dutyRecords: nextDutyRecords,
+          expenses: nextExpenses,
+        });
+      } catch {
+        // Best-effort snapshot refresh during bulk migration
+      }
+    };
+
+    setMigrationProgress({
+      done: 0,
+      total: itemsSnapshot.length,
+      succeeded: 0,
+      failed: 0,
+      currentLabel: itemsSnapshot[0].label,
+      currentFolder: itemsSnapshot[0].target.folderPath.join(' / '),
+    });
+
+    try {
+      for (let idx = 0; idx < itemsSnapshot.length; idx += 1) {
+        if (cancelMigrationRef.current) break;
+        const item = itemsSnapshot[idx];
+
+        setMigrationProgress({
+          done: idx,
+          total: itemsSnapshot.length,
+          succeeded,
+          failed,
+          currentLabel: item.label,
+          currentFolder: item.target.folderPath.join(' / '),
+        });
+
+        try {
+          let resolvedDataUrl = item.dataUrl;
+          if (resolvedDataUrl === LAZY_SLIP_MARKER) {
+            if (item.kind === 'fund' && item.payment) {
+              resolvedDataUrl = await fetchCanonicalPaymentSlip(item.payment.id);
+            } else if (item.kind === 'duty' && item.dutyRecord) {
+              resolvedDataUrl = await fetchCanonicalDutySlip(item.dutyRecord.id);
+            } else if (item.kind === 'expense' && item.expense) {
+              resolvedDataUrl = await fetchCanonicalExpenseReceipt(item.expense.id);
+            }
+          }
+
+          if (!resolvedDataUrl || !resolvedDataUrl.startsWith('data:image/')) {
+            // Slip was already cleared on the canonical doc; mark cleanly in local snapshot copy
+            if (item.kind === 'fund' && item.payment) {
+              const i = nextPayments.findIndex((p) => p.id === item.payment!.id);
+              if (i !== -1) nextPayments[i] = { ...nextPayments[i], slipDataUrl: '' };
+            } else if (item.kind === 'duty' && item.dutyRecord) {
+              const i = nextDutyRecords.findIndex((d) => d.id === item.dutyRecord!.id);
+              if (i !== -1) nextDutyRecords[i] = { ...nextDutyRecords[i], slipDataUrl: '' };
+            } else if (item.kind === 'expense' && item.expense) {
+              const i = nextExpenses.findIndex((e) => e.id === item.expense!.id);
+              if (i !== -1) nextExpenses[i] = { ...nextExpenses[i], receiptDataUrl: '' };
+            }
+            succeeded += 1;
+            continue;
+          }
+
+          const uploaded = await uploadOrganizedImageToDrive(
+            driveAccessToken,
+            rootFolderId,
+            roomName,
+            item.target,
+            resolvedDataUrl,
+          );
+
+          if (item.kind === 'fund' && item.payment) {
+            const updatedPay: Omit<FundPayment, 'id'> = {
+              roundId: item.payment.roundId,
+              studentId: item.payment.studentId,
+              amount: item.payment.amount,
+              status: item.payment.status,
+              paymentMethod: item.payment.paymentMethod,
+              payerAccountType: item.payment.payerAccountType,
+              payerAccountName: item.payment.payerAccountName,
+              transferDateTime: item.payment.transferDateTime,
+              slipDataUrl: '',
+              driveFileId: uploaded.id,
+              driveFileUrl: uploaded.webViewLink,
+              driveFileName: uploaded.name,
+              rejectReason: item.payment.rejectReason,
+              submittedAt: item.payment.submittedAt,
+              reviewedAt: item.payment.reviewedAt,
+            };
+            await upsertFundPayment(item.payment.id, updatedPay, { skipSnapshotSync: true });
+            const i = nextPayments.findIndex((p) => p.id === item.payment!.id);
+            if (i !== -1) nextPayments[i] = { id: item.payment.id, ...updatedPay };
+          } else if (item.kind === 'duty' && item.dutyRecord) {
+            const updatedDuty = {
+              date: item.dutyRecord.date,
+              dayOfWeek: item.dutyRecord.dayOfWeek,
+              studentId: item.dutyRecord.studentId,
+              status: item.dutyRecord.status,
+              swappedWithStudentId: item.dutyRecord.swappedWithStudentId,
+              fineAmount: item.dutyRecord.fineAmount,
+              fineStatus: item.dutyRecord.fineStatus,
+              paymentMethod: item.dutyRecord.paymentMethod,
+              payerAccountType: item.dutyRecord.payerAccountType,
+              payerAccountName: item.dutyRecord.payerAccountName,
+              transferDateTime: item.dutyRecord.transferDateTime,
+              slipDataUrl: '',
+              driveFileId: uploaded.id,
+              driveFileUrl: uploaded.webViewLink,
+              driveFileName: uploaded.name,
+              note: item.dutyRecord.note,
+            };
+            await upsertDutyRecord(updatedDuty, item.dutyRecord, { skipSnapshotSync: true });
+            const i = nextDutyRecords.findIndex((d) => d.id === item.dutyRecord!.id);
+            if (i !== -1) {
+              nextDutyRecords[i] = {
+                ...nextDutyRecords[i],
+                ...updatedDuty,
+                updatedAt: new Date().toISOString(),
+              };
+            }
+          } else if (item.kind === 'expense' && item.expense) {
+            const updatedExp = {
+              title: item.expense.title,
+              amount: item.expense.amount,
+              category: item.expense.category,
+              date: item.expense.date,
+              recordedBy: item.expense.recordedBy,
+              note: item.expense.note,
+              receiptDataUrl: '',
+              driveFileId: uploaded.id,
+              driveFileUrl: uploaded.webViewLink,
+            };
+            await upsertExpense(updatedExp, item.expense, { skipSnapshotSync: true });
+            const i = nextExpenses.findIndex((e) => e.id === item.expense!.id);
+            if (i !== -1) {
+              nextExpenses[i] = {
+                ...nextExpenses[i],
+                ...updatedExp,
+                updatedAt: new Date().toISOString(),
+              };
+            }
+          }
+          succeeded += 1;
+          if (succeeded % 10 === 0) {
+            await flushSnapshot();
+          }
+        } catch (err) {
+          failed += 1;
+          lastError = err instanceof Error ? err.message : String(err);
+          // Stop early if token expired or Firestore quota exhausted to avoid wasting Drive API calls
+          const lower = lastError.toLowerCase();
+          if (
+            lower.includes('401') ||
+            lower.includes('หมดอายุ') ||
+            lower.includes('quota') ||
+            lower.includes('resource-exhausted')
+          ) {
+            break;
+          }
+        }
+      }
+
+      if (succeeded > 0) {
+        await flushSnapshot();
+      }
+
+      setMigrationProgress((prev) =>
+        prev
+          ? {
+              ...prev,
+              done: succeeded + failed,
+              succeeded,
+              failed,
+            }
+          : null,
+      );
+
+      if (cancelMigrationRef.current) {
+        onNotify(
+          'info',
+          `หยุดชั่วคราวแล้ว — ย้ายขึ้น Google Drive สำเร็จ ${succeeded} ไฟล์ (สามารถกดย้ายต่อได้ภายหลัง)`,
+        );
+      } else if (failed === 0) {
+        onNotify(
+          'success',
+          `ย้ายและจัดหมวดหมู่สลิปทั้งหมด ${succeeded} ไฟล์ขึ้น Google Drive และล้างภาพออกจาก Firestore เรียบร้อยแล้ว!`,
+        );
+      } else {
+        onNotify(
+          'error',
+          `ย้ายสำเร็จ ${succeeded} ไฟล์ ไม่สำเร็จ ${failed} ไฟล์${
+            lastError.toLowerCase().includes('quota') || lastError.toLowerCase().includes('resource-exhausted')
+              ? ' (โควตา Firebase วันนี้เต็ม กรุณากดทำต่อหลังโควตารีเซ็ต)'
+              : ''
+          }`,
+        );
+      }
+      loadDriveFiles();
+    } finally {
+      setMigratingSlips(false);
     }
   };
 
@@ -422,14 +707,14 @@ export function SettingsTab({
       {/* 1. Backup, Export & Restore */}
       <section className="rounded-2xl glass-card p-4 sm:p-5 space-y-5">
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-950/70 dark:text-sky-400 flex items-center justify-center shrink-0">
             <Database className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
               สำรองข้อมูล ส่งออกรายงาน และกู้คืนระบบ
             </h2>
-            <p className="text-xs sm:text-sm text-slate-500">
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
               ตรวจสอบจำนวนข้อมูลปัจจุบัน สำรองไฟล์ JSON ลงเครื่องหรือ Google Drive และส่งออกรายงาน Excel (.csv)
             </p>
           </div>
@@ -446,10 +731,10 @@ export function SettingsTab({
           ].map((item) => (
             <div
               key={item.label}
-              className="rounded-xl bg-gradient-to-br from-sky-50/80 via-white to-pink-50/70 border border-sky-100/90 px-3.5 py-3 text-center"
+              className="rounded-xl bg-gradient-to-br from-sky-50/80 via-white to-pink-50/70 dark:from-sky-950/50 dark:via-slate-900/90 dark:to-pink-950/40 border border-sky-100/90 dark:border-slate-700/80 px-3.5 py-3 text-center"
             >
-              <span className="block text-xs text-slate-500">{item.label}</span>
-              <span className="mt-1 block text-lg font-bold font-money text-slate-900">
+              <span className="block text-xs text-slate-500 dark:text-slate-400">{item.label}</span>
+              <span className="mt-1 block text-lg font-bold font-money text-slate-900 dark:text-slate-100">
                 {item.count}
               </span>
             </div>
@@ -470,7 +755,7 @@ export function SettingsTab({
             type="button"
             disabled={backingUpDrive}
             onClick={handleBackupToDrive}
-            className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-sky-200 text-sky-800 hover:bg-sky-50 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-sky-200 text-sky-800 hover:bg-sky-50 dark:bg-slate-800/90 dark:border-sky-800/70 dark:text-sky-300 dark:hover:bg-sky-950/60 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
           >
             {backingUpDrive ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -490,7 +775,7 @@ export function SettingsTab({
           </button>
 
           <label
-            className={`min-h-[44px] px-4 py-2 rounded-xl bg-white border border-pink-200 text-pink-700 hover:bg-pink-50 text-sm font-semibold inline-flex items-center gap-2 ${
+            className={`min-h-[44px] px-4 py-2 rounded-xl bg-white border border-pink-200 text-pink-700 hover:bg-pink-50 dark:bg-slate-800/90 dark:border-pink-800/70 dark:text-pink-300 dark:hover:bg-pink-950/50 text-sm font-semibold inline-flex items-center gap-2 ${
               preparingRestore ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
             }`}
           >
@@ -515,15 +800,15 @@ export function SettingsTab({
       <section className="rounded-2xl glass-card p-4 sm:p-5">
         <form onSubmit={handleSaveSettings} className="space-y-5">
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">ตั้งค่าห้องเรียนและการเงิน</h2>
-            <p className="text-xs sm:text-sm text-slate-500">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">ตั้งค่าห้องเรียนและการเงิน</h2>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
               ปรับแต่งชื่อห้อง เงินยกยอด ค่าปรับเริ่มต้น พร้อมเพย์ รูป QR Code และรหัส PIN เหรัญญิก
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="set-room-name" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="set-room-name" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 ชื่อห้องเรียน / ชื่อระบบ
               </label>
               <input
@@ -533,12 +818,12 @@ export function SettingsTab({
                 required
                 value={form.classroomName}
                 onChange={(e) => setForm((f) => ({ ...f, classroomName: e.target.value }))}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 text-slate-900 dark:text-slate-100 text-sm"
               />
             </div>
 
             <div>
-              <label htmlFor="set-year" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="set-year" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 ปีการศึกษา (พ.ศ.)
               </label>
               <input
@@ -548,12 +833,12 @@ export function SettingsTab({
                 required
                 value={form.academicYear}
                 onChange={(e) => setForm((f) => ({ ...f, academicYear: e.target.value }))}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm font-money"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 text-slate-900 dark:text-slate-100 text-sm font-money"
               />
             </div>
 
             <div>
-              <label htmlFor="set-default-fine" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="set-default-fine" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 ค่าปรับขาดเวรเริ่มต้น (บาท/ครั้ง)
               </label>
               <input
@@ -562,12 +847,12 @@ export function SettingsTab({
                 min={0}
                 value={form.defaultDutyFine}
                 onChange={(e) => setForm((f) => ({ ...f, defaultDutyFine: e.target.value }))}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm font-money"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 text-slate-900 dark:text-slate-100 text-sm font-money"
               />
             </div>
 
             <div>
-              <label htmlFor="set-opening-balance" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="set-opening-balance" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 เงินยกยอดตั้งต้น (บาท)
               </label>
               <input
@@ -576,12 +861,12 @@ export function SettingsTab({
                 step="any"
                 value={form.openingBalance}
                 onChange={(e) => setForm((f) => ({ ...f, openingBalance: e.target.value }))}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm font-money"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 text-slate-900 dark:text-slate-100 text-sm font-money"
               />
             </div>
 
             <div>
-              <label htmlFor="set-pp-id" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="set-pp-id" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 เบอร์พร้อมเพย์ / เลขบัตรประชาชนพร้อมเพย์
               </label>
               <input
@@ -591,12 +876,12 @@ export function SettingsTab({
                 value={form.promptPayId}
                 onChange={(e) => setForm((f) => ({ ...f, promptPayId: e.target.value }))}
                 placeholder="เช่น 0812345678"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm font-money"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm font-money"
               />
             </div>
 
             <div>
-              <label htmlFor="set-pp-name" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="set-pp-name" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 ชื่อบัญชีพร้อมเพย์
               </label>
               <input
@@ -606,12 +891,12 @@ export function SettingsTab({
                 value={form.promptPayName}
                 onChange={(e) => setForm((f) => ({ ...f, promptPayName: e.target.value }))}
                 placeholder="เช่น นางสาวสมใจ เหรัญญิกห้อง 2"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm"
               />
             </div>
 
             <div className="sm:col-span-2">
-              <label htmlFor="set-drive-folder" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="set-drive-folder" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 Google Drive Folder ID ปลายทาง (สำหรับเก็บสลิปและไฟล์สำรอง)
               </label>
               <input
@@ -621,24 +906,24 @@ export function SettingsTab({
                 value={form.driveFolderId}
                 onChange={(e) => setForm((f) => ({ ...f, driveFolderId: e.target.value }))}
                 placeholder="วาง Folder ID จาก URL โฟลเดอร์ Google Drive (เว้นว่างเพื่อบันทึกไว้ที่ My Drive)"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm font-money"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm font-money"
               />
             </div>
           </div>
 
           {/* Custom QR Code Upload */}
-          <div className="rounded-2xl border border-sky-100 bg-sky-50/30 p-4 space-y-3">
+          <div className="rounded-2xl border border-sky-100 dark:border-sky-900/60 bg-sky-50/30 dark:bg-sky-950/30 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm font-semibold text-slate-800">
+                <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
                   รูป QR Code พร้อมเพย์ที่อัปโหลดเอง (.jpg)
                 </p>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   หากไม่ได้อัปโหลด ระบบจะสร้าง QR Code พร้อมเพย์อัตโนมัติจากเบอร์ด้านบน
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <label className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white border border-sky-200 text-sky-700 hover:bg-sky-50 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                <label className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white border border-sky-200 text-sky-700 hover:bg-sky-50 dark:bg-slate-800 dark:border-sky-800/70 dark:text-sky-300 dark:hover:bg-sky-950/60 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
                   {compressingQr ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
@@ -656,7 +941,7 @@ export function SettingsTab({
                   <button
                     type="button"
                     onClick={() => setForm((f) => ({ ...f, customQrDataUrl: '' }))}
-                    className="min-h-[40px] px-3 py-1.5 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-medium cursor-pointer"
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-xs font-medium cursor-pointer"
                   >
                     ลบรูป QR
                   </button>
@@ -664,7 +949,7 @@ export function SettingsTab({
               </div>
             </div>
             {form.customQrDataUrl && (
-              <div className="bg-white p-2 rounded-xl border border-slate-200 inline-block">
+              <div className="bg-white p-2 rounded-xl border border-slate-200 dark:border-slate-600 inline-block">
                 <img
                   src={form.customQrDataUrl}
                   alt="ตัวอย่าง QR Code ของห้อง"
@@ -675,9 +960,9 @@ export function SettingsTab({
           </div>
 
           {/* Change Treasurer PIN */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
             <div>
-              <label htmlFor="set-new-pin" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="set-new-pin" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 เปลี่ยนรหัสผ่านเหรัญญิก (PIN ใหม่ — เว้นว่างหากไม่เปลี่ยน)
               </label>
               <input
@@ -688,11 +973,11 @@ export function SettingsTab({
                 value={form.newPin}
                 onChange={(e) => setForm((f) => ({ ...f, newPin: e.target.value }))}
                 placeholder="กรอก PIN ใหม่ (อย่างน้อย 4 หลัก)"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm font-money"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm font-money"
               />
             </div>
             <div>
-              <label htmlFor="set-confirm-pin" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="set-confirm-pin" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 ยืนยันรหัสผ่าน PIN ใหม่
               </label>
               <input
@@ -703,7 +988,7 @@ export function SettingsTab({
                 value={form.confirmNewPin}
                 onChange={(e) => setForm((f) => ({ ...f, confirmNewPin: e.target.value }))}
                 placeholder="กรอก PIN ใหม่อีกครั้ง"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm font-money"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm font-money"
               />
             </div>
           </div>
@@ -729,17 +1014,15 @@ export function SettingsTab({
       <section className="rounded-2xl glass-card-pink p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-950/70 dark:text-sky-400 flex items-center justify-center shrink-0">
               <HardDrive className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base sm:text-lg font-bold text-slate-900">
-                เชื่อมต่อ Google Drive และจัดการไฟล์สลิป
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+                เชื่อมต่อ Google Drive และจัดระเบียบโฟลเดอร์สลิป
               </h2>
-              <p className="text-xs sm:text-sm text-slate-500">
-                Access Token เก็บในหน่วยความจำเท่านั้น · อัปโหลดสลิปเป็น{' '}
-                <span className="font-money text-slate-700">01_ชื่อนักเรียน_วันที่_วัน/เดือน/ปี.jpg</span>{' '}
-                และลบภาพออกจาก Firestore ทันที
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                จัดแยกโฟลเดอร์อัตโนมัติตาม <strong className="text-slate-700 dark:text-slate-200">หมวดหมู่ → เดือน (พ.ศ.) → รอบเก็บเงิน → เลขที่ 01–36</strong> พร้อมตั้งสิทธิ์ดูผ่านลิงก์และล้างรูปออกจาก Firestore เพื่อประหยัดโควตากว่า 95%
               </p>
             </div>
           </div>
@@ -747,14 +1030,14 @@ export function SettingsTab({
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {driveAccessToken && driveUser ? (
               <>
-                <span className="text-xs text-emerald-700 font-medium">
+                <span className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
                   เชื่อมต่อแล้ว: {driveUser.email}
                 </span>
                 <button
                   type="button"
                   onClick={loadDriveFiles}
                   disabled={loadingDriveFiles}
-                  className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${loadingDriveFiles ? 'animate-spin' : ''}`} />
                   รีเฟรช
@@ -762,7 +1045,7 @@ export function SettingsTab({
                 <button
                   type="button"
                   onClick={onGoogleDriveSignOut}
-                  className="min-h-[40px] px-3 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[40px] px-3 rounded-xl border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   ตัดการเชื่อมต่อ
@@ -803,71 +1086,221 @@ export function SettingsTab({
           </div>
         </div>
 
+        {/* Folder Organization Structure & One-Click Migration Card */}
+        <div className="rounded-2xl bg-white/85 dark:bg-slate-900/75 border border-sky-200/80 dark:border-slate-700/80 p-4 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-100 to-pink-100 dark:from-sky-900/70 dark:to-pink-900/60 text-sky-700 dark:text-sky-300 flex items-center justify-center shrink-0">
+                <FolderTree className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+                  โครงสร้างโฟลเดอร์บน Google Drive และย้ายสลิปเก่าทั้งหมด
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  ทุกไฟล์จะเรียงตามเดือน (พ.ศ.) และเลขที่นักเรียน 01–36 ตรวจสอบย้อนหลังได้ทันที
+                </p>
+              </div>
+            </div>
+
+            {migrationPlan.totalCount > 0 ? (
+              <button
+                type="button"
+                disabled={migratingSlips || !driveAccessToken}
+                onClick={() => setConfirmMigrateOpen(true)}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-sky-600 to-pink-500 hover:opacity-95 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+              >
+                {migratingSlips ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CloudUpload className="w-4 h-4" />
+                )}
+                ย้ายสลิปขึ้น Google Drive ({migrationPlan.totalCount} ไฟล์)
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70 rounded-xl px-3 py-2 shrink-0">
+                <CheckCircle2 className="w-4 h-4" />
+                ย้ายสลิปครบทุกไฟล์แล้ว
+              </span>
+            )}
+          </div>
+
+          {/* Visual Folder Tree Blueprint */}
+          <div className="rounded-xl bg-slate-50/90 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700 p-3 text-xs text-slate-700 dark:text-slate-300 font-money space-y-1.5 overflow-x-auto">
+            <p className="font-sans font-semibold text-slate-800 dark:text-slate-100 mb-1">
+              โฟลเดอร์หลัก: {form.driveFolderId.trim() ? 'โฟลเดอร์ตาม Folder ID ที่ตั้งไว้' : `My Drive / ${form.classroomName || settings.classroomName || 'กองกลางห้อง2'}`}
+            </p>
+            <p className="whitespace-nowrap">
+              ├─ <strong className="text-sky-700 dark:text-sky-400">{DRIVE_ROOT_CATEGORIES.FUND}/</strong>2569-12_ธันวาคม/2569-12-10_ชื่อรอบ/เลขที่_01_ชื่อ_วันที่_20บาท.webp
+            </p>
+            <p className="whitespace-nowrap">
+              ├─ <strong className="text-pink-700 dark:text-pink-400">{DRIVE_ROOT_CATEGORIES.DUTY}/</strong>2569-12_ธันวาคม/เลขที่_05_ชื่อ_เวรวันที่_10บาท.webp
+            </p>
+            <p className="whitespace-nowrap">
+              ├─ <strong className="text-amber-700 dark:text-amber-400">{DRIVE_ROOT_CATEGORIES.EXPENSE}/</strong>2569-12_ธันวาคม/2569-12-06_หมวดหมู่_ชื่อรายการ.webp
+            </p>
+            <p className="whitespace-nowrap">
+              └─ <strong className="text-emerald-700 dark:text-emerald-400">{DRIVE_ROOT_CATEGORIES.BACKUP}/</strong>2569-12_ธันวาคม/backup_{form.classroomName || 'กองกลางห้อง2'}_2569-12-06.json
+            </p>
+          </div>
+
+          {/* Live Pending Migration Stats */}
+          {migrationPlan.totalCount > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="rounded-xl bg-sky-50/70 dark:bg-sky-950/50 border border-sky-100 dark:border-sky-800/60 px-3 py-2">
+                <span className="text-slate-500 dark:text-slate-400 block">สลิปเก็บเงินค้างใน DB</span>
+                <strong className="text-sm font-money text-sky-800 dark:text-sky-300">{migrationPlan.fundCount} ไฟล์</strong>
+              </div>
+              <div className="rounded-xl bg-pink-50/70 dark:bg-pink-950/50 border border-pink-100 dark:border-pink-800/60 px-3 py-2">
+                <span className="text-slate-500 dark:text-slate-400 block">สลิปค่าปรับเวรค้างใน DB</span>
+                <strong className="text-sm font-money text-pink-800 dark:text-pink-300">{migrationPlan.dutyCount} ไฟล์</strong>
+              </div>
+              <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/50 border border-amber-100 dark:border-amber-800/60 px-3 py-2">
+                <span className="text-slate-500 dark:text-slate-400 block">ใบเสร็จรายจ่ายค้างใน DB</span>
+                <strong className="text-sm font-money text-amber-800 dark:text-amber-300">{migrationPlan.expenseCount} ไฟล์</strong>
+              </div>
+              <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/50 border border-emerald-100 dark:border-emerald-800/60 px-3 py-2">
+                <span className="text-slate-500 dark:text-slate-400 block">ลดโควตาอ่านต่อครั้งได้</span>
+                <strong className="text-sm font-money text-emerald-800 dark:text-emerald-300">
+                  ~{migrationPlan.estimatedReadUnitsSavedPerOpen} units ({migrationPlan.estimatedKb.toLocaleString()} KB)
+                </strong>
+              </div>
+            </div>
+          )}
+
+          {!driveAccessToken && migrationPlan.totalCount > 0 && (
+            <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60 rounded-xl px-3 py-2">
+              กรุณากดปุ่ม <strong>Sign in with Google</strong> ด้านบนก่อน จึงจะสามารถกดย้ายสลิปขึ้น Google Drive ได้
+            </p>
+          )}
+
+          {/* Live Progress Bar while Migrating */}
+          {migratingSlips && migrationProgress && (
+            <div className="rounded-xl bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800/70 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-sky-900 dark:text-sky-200 flex items-center gap-1.5">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  กำลังจัดหมวดหมู่และย้ายไฟล์ {migrationProgress.done} / {migrationProgress.total}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    cancelMigrationRef.current = true;
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  หยุดชั่วคราว
+                </button>
+              </div>
+              <div className="w-full h-2.5 rounded-full bg-white dark:bg-slate-800 overflow-hidden border border-sky-100 dark:border-sky-800/60">
+                <div
+                  className="h-full bg-gradient-to-r from-sky-500 to-pink-500 transition-all duration-300"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round((migrationProgress.done / Math.max(1, migrationProgress.total)) * 100),
+                    )}%`,
+                  }}
+                />
+              </div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-400 space-y-0.5">
+                <p className="truncate">
+                  ไฟล์ปัจจุบัน: <strong className="text-slate-800 dark:text-slate-100">{migrationProgress.currentLabel}</strong>
+                </p>
+                <p className="truncate font-money text-sky-700 dark:text-sky-400">
+                  โฟลเดอร์: {migrationProgress.currentFolder}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+
         {driveAccessToken ? (
           loadingDriveFiles ? (
-            <div className="py-8 flex items-center justify-center gap-2 text-sm text-slate-500">
-              <Loader2 className="w-4 h-4 animate-spin text-sky-600" />
+            <div className="py-8 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+              <Loader2 className="w-4 h-4 animate-spin text-sky-600 dark:text-sky-400" />
               กำลังโหลดไฟล์ในโฟลเดอร์ Google Drive...
             </div>
           ) : driveFiles.length === 0 ? (
-            <div className="rounded-xl bg-slate-50 border border-dashed border-slate-200 p-6 text-center space-y-1">
-              <FolderOpen className="w-7 h-7 mx-auto text-slate-400" />
-              <p className="text-sm font-medium text-slate-600">ไม่พบไฟล์ในโฟลเดอร์ปลายทาง</p>
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-slate-700 p-6 text-center space-y-1">
+              <FolderOpen className="w-7 h-7 mx-auto text-slate-400 dark:text-slate-500" />
+              <p className="text-sm font-medium text-slate-600 dark:text-slate-300">ไม่พบไฟล์ในโฟลเดอร์ปลายทาง</p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
-              {driveFiles.map((file) => (
-                <div
-                  key={file.id}
-                  className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-sky-50/30"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-slate-900 truncate">{file.name}</p>
-                    <p className="text-xs text-slate-500 font-money">
-                      {file.createdTime ? formatThaiBuddhistDate(file.createdTime) : ''}
-                      {file.size ? ` · ${Math.max(1, Math.round(Number(file.size) / 1024))} KB` : ''}
-                    </p>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-100 dark:border-slate-800 rounded-xl overflow-hidden bg-white/80 dark:bg-slate-900/75">
+              {driveFiles.map((file) => {
+                const isFolder = file.mimeType === 'application/vnd.google-apps.folder';
+                return (
+                  <div
+                    key={file.id}
+                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-sky-50/30 dark:hover:bg-slate-800/60"
+                  >
+                    <div className="min-w-0 flex items-center gap-2.5">
+                      {isFolder && <FolderOpen className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />}
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">{file.name}</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 font-money">
+                          {isFolder ? 'โฟลเดอร์' : file.createdTime ? formatThaiBuddhistDate(file.createdTime) : ''}
+                          {!isFolder && file.size
+                            ? ` · ${Math.max(1, Math.round(Number(file.size) / 1024))} KB`
+                            : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {isFolder ? (
+                        <a
+                          href={file.webViewLink || `https://drive.google.com/drive/folders/${file.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[36px] px-3 rounded-lg border border-sky-200 dark:border-sky-800/70 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/60 text-xs font-medium inline-flex items-center gap-1.5"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          เปิดโฟลเดอร์
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handlePreviewDriveFile(file)}
+                          className="min-h-[36px] px-3 rounded-lg border border-sky-200 dark:border-sky-800/70 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/60 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          เปิดดู
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setDeletingDriveFile(file)}
+                        className="min-h-[36px] px-3 rounded-lg border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        ลบ
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handlePreviewDriveFile(file)}
-                      className="min-h-[36px] px-3 rounded-lg border border-sky-200 text-sky-700 hover:bg-sky-50 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      เปิดดู
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeletingDriveFile(file)}
-                      className="min-h-[36px] px-3 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      ลบไฟล์
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )
         ) : (
-          <div className="rounded-xl bg-sky-50/40 border border-sky-100 px-4 py-3 text-xs text-slate-600">
-            เข้าสู่ระบบด้วยบัญชี Google ด้านบนเพื่อเปิดใช้งานการอัปโหลดสลิปอัตโนมัติ สำรองข้อมูลเข้า Drive และจัดการไฟล์ในโฟลเดอร์
+          <div className="rounded-xl bg-sky-50/40 dark:bg-sky-950/35 border border-sky-100 dark:border-sky-900/60 px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
+            เข้าสู่ระบบด้วยบัญชี Google ด้านบนเพื่อเปิดใช้งานการอัปโหลดสลิปแยกโฟลเดอร์อัตโนมัติ สำรองข้อมูลเข้า Drive และจัดการไฟล์ในโฟลเดอร์
           </div>
         )}
       </section>
 
       {/* 4. High-Security Data Wipe */}
-      <section className="rounded-2xl bg-rose-50/50 border border-rose-200 p-4 sm:p-5 space-y-4">
+      <section className="rounded-2xl bg-rose-50/50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-800/70 p-4 sm:p-5 space-y-4">
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300 flex items-center justify-center shrink-0">
             <ShieldAlert className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-rose-900">
+            <h2 className="text-base sm:text-lg font-bold text-rose-900 dark:text-rose-200">
               ล้างข้อมูลระบบ (ความปลอดภัยระดับสูง)
             </h2>
-            <p className="text-xs sm:text-sm text-rose-700">
+            <p className="text-xs sm:text-sm text-rose-700 dark:text-rose-300/90">
               เหมาะสำหรับขึ้นภาคเรียนหรือปีการศึกษาใหม่ ต้องพิมพ์คำยืนยันก่อนดำเนินการทุกครั้ง
             </p>
           </div>
@@ -880,7 +1313,7 @@ export function SettingsTab({
               setWipeMode('financial_only');
               setWipeConfirmText('');
             }}
-            className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-white dark:bg-slate-900/80 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
           >
             <Trash2 className="w-4 h-4" />
             ล้างเฉพาะข้อมูลการเงิน (คงรายชื่อนักเรียน)
@@ -910,10 +1343,10 @@ export function SettingsTab({
       >
         {pendingRestore && (
           <div className="space-y-4">
-            <div className="rounded-xl bg-sky-50 border border-sky-100 p-3.5 text-xs text-slate-700 space-y-1">
+            <div className="rounded-xl bg-sky-50 dark:bg-sky-950/50 border border-sky-100 dark:border-sky-800/60 p-3.5 text-xs text-slate-700 dark:text-slate-300 space-y-1">
               <p>
                 รูปแบบไฟล์:{' '}
-                <strong className="text-sky-800">
+                <strong className="text-sky-800 dark:text-sky-300">
                   {pendingRestore.sourceFormat === 'legacy'
                     ? 'ไฟล์สำรองจากเว็บเดิม (แปลงโครงสร้างอัตโนมัติ)'
                     : pendingRestore.sourceFormat === 'hybrid'
@@ -922,7 +1355,7 @@ export function SettingsTab({
                 </strong>
               </p>
               <p>
-                ชื่อห้องในไฟล์สำรอง: <strong>{pendingRestore.bundle.settings.classroomName}</strong>
+                ชื่อห้องในไฟล์สำรอง: <strong className="text-slate-900 dark:text-slate-100">{pendingRestore.bundle.settings.classroomName}</strong>
               </p>
               <p>
                 วันที่ส่งออก:{' '}
@@ -932,7 +1365,7 @@ export function SettingsTab({
               </p>
             </div>
 
-            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl text-sm">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm">
               {[
                 { label: 'รายชื่อนักเรียน', count: pendingRestore.bundle.students.length },
                 { label: 'รอบเก็บเงินกองกลาง', count: pendingRestore.bundle.fundRounds.length },
@@ -941,14 +1374,14 @@ export function SettingsTab({
                 { label: 'รายการรายจ่ายห้อง', count: pendingRestore.bundle.expenses.length },
               ].map((row) => (
                 <div key={row.label} className="px-4 py-2.5 flex items-center justify-between">
-                  <span className="text-slate-600">{row.label}</span>
-                  <span className="font-money font-bold text-slate-900">{row.count} รายการ</span>
+                  <span className="text-slate-600 dark:text-slate-300">{row.label}</span>
+                  <span className="font-money font-bold text-slate-900 dark:text-slate-100">{row.count} รายการ</span>
                 </div>
               ))}
             </div>
 
             {pendingRestore.warnings.length > 0 && (
-              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-800 space-y-1">
+              <div className="rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60 p-3 text-xs text-amber-800 dark:text-amber-300 space-y-1">
                 <p className="font-semibold">หมายเหตุการแปลงข้อมูล:</p>
                 {pendingRestore.warnings.slice(0, 3).map((w, i) => (
                   <p key={i}>· {w}</p>
@@ -961,7 +1394,7 @@ export function SettingsTab({
                 type="button"
                 disabled={restoring}
                 onClick={() => setPendingRestore(null)}
-                className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50 cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
               >
                 ยกเลิก
               </button>
@@ -978,6 +1411,18 @@ export function SettingsTab({
           </div>
         )}
       </Modal>
+
+      {/* Confirm Bulk Slip Migration to Google Drive Modal */}
+      <ConfirmModal
+        open={confirmMigrateOpen}
+        onClose={() => setConfirmMigrateOpen(false)}
+        onConfirm={handleConfirmMigrateSlipsToDrive}
+        variant="primary"
+        title="ยืนยันย้ายและจัดระเบียบสลิปขึ้น Google Drive"
+        description={`ระบบจะสร้างโฟลเดอร์แยกหมวดหมู่ → เดือน (พ.ศ.) → รอบเก็บเงิน และอัปโหลดไฟล์เรียงตามเลขที่นักเรียน 01–36 รวมทั้งหมด ${migrationPlan.totalCount} ไฟล์:\n\n• สลิปเก็บเงินกองกลาง: ${migrationPlan.fundCount} ไฟล์\n• สลิปค่าปรับเวร: ${migrationPlan.dutyCount} ไฟล์\n• ใบเสร็จรายจ่าย: ${migrationPlan.expenseCount} ไฟล์\n\nเมื่ออัปโหลดแต่ละไฟล์ขึ้น Google Drive สำเร็จแล้ว ระบบจะตั้งสิทธิ์ให้ทุกคนที่มีลิงก์เปิดดูได้ และล้างภาพออกจาก Firestore เพื่อลดโควตาการอ่านลงประมาณ ${migrationPlan.estimatedReadUnitsSavedPerOpen} read units ต่อการเปิดเว็บ 1 ครั้ง`}
+        confirmLabel={`เริ่มย้าย ${migrationPlan.totalCount} ไฟล์ขึ้น Drive`}
+        cancelLabel="ยกเลิก"
+      />
 
       {/* Delete Google Drive File Confirm Modal */}
       <ConfirmModal
@@ -1003,7 +1448,7 @@ export function SettingsTab({
         maxWidthClass="max-w-md"
       >
         <div className="space-y-4">
-          <div className="rounded-xl bg-rose-50 border border-rose-200 p-3.5 text-xs text-rose-800 space-y-1.5 leading-relaxed">
+          <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 p-3.5 text-xs text-rose-800 dark:text-rose-200 space-y-1.5 leading-relaxed">
             {wipeMode === 'financial_only' ? (
               <p>
                 ระบบจะลบ <strong>รอบเก็บเงิน ({fundRounds.length})</strong>,{' '}
@@ -1023,15 +1468,15 @@ export function SettingsTab({
           <button
             type="button"
             onClick={handleDownloadJsonBackup}
-            className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-sky-50 border border-sky-200 text-sky-800 hover:bg-sky-100 text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800/70 text-sky-800 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <Download className="w-4 h-4" />
             ดาวน์โหลดไฟล์สำรอง (.json) ก่อนล้างข้อมูล
           </button>
 
           <div>
-            <label htmlFor="wipe-confirm-phrase" className="block text-sm font-medium text-slate-700 mb-1.5">
-              พิมพ์คำว่า <strong className="text-rose-700">{WIPE_PHRASE}</strong> เพื่อยืนยัน
+            <label htmlFor="wipe-confirm-phrase" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1.5">
+              พิมพ์คำว่า <strong className="text-rose-700 dark:text-rose-400">{WIPE_PHRASE}</strong> เพื่อยืนยัน
             </label>
             <input
               id="wipe-confirm-phrase"
@@ -1039,7 +1484,7 @@ export function SettingsTab({
               value={wipeConfirmText}
               onChange={(e) => setWipeConfirmText(e.target.value)}
               placeholder={WIPE_PHRASE}
-              className="w-full min-h-[44px] px-3.5 rounded-xl border border-rose-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-200 outline-none text-sm"
+              className="w-full min-h-[44px] px-3.5 rounded-xl border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-rose-500 focus:ring-2 focus:ring-rose-200 dark:focus:ring-rose-500/30 outline-none text-sm"
             />
           </div>
 
@@ -1048,7 +1493,7 @@ export function SettingsTab({
               type="button"
               disabled={wipingBusy}
               onClick={() => setWipeMode(null)}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50 cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
             >
               ยกเลิก
             </button>

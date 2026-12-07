@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   BarChart3,
   CalendarDays,
   Coins,
+  Loader2,
   Lock,
+  Moon,
   Receipt,
   Settings,
   ShieldCheck,
+  Sun,
   Users,
   WifiOff,
 } from 'lucide-react';
@@ -33,7 +36,21 @@ import {
   testFirestoreConnection,
 } from './services/firebase';
 import {
+  ArchivedSnapshotSummary,
+  mergeActiveAndArchivedPayments,
+} from './utils/snapshotCache';
+import {
+  applyThemeToDocument,
+  loadInitialTheme,
+  persistTheme,
+  ThemeMode,
+} from './utils/theme';
+import {
   createDefaultSettings,
+  fetchArchivedPayments,
+  fetchCanonicalDutySlip,
+  fetchCanonicalExpenseReceipt,
+  fetchCanonicalPaymentSlip,
   loadLocalCache,
   saveLocalCache,
   subscribeToClassroomData,
@@ -76,7 +93,28 @@ export default function App() {
   );
   const [students, setStudents] = useState<Student[]>(cachedInitial?.students || []);
   const [fundRounds, setFundRounds] = useState<FundRound[]>(cachedInitial?.fundRounds || []);
-  const [payments, setPayments] = useState<FundPayment[]>(cachedInitial?.payments || []);
+  const [activePayments, setActivePayments] = useState<FundPayment[]>(
+    cachedInitial?.payments || [],
+  );
+  const [archivedPayments, setArchivedPayments] = useState<FundPayment[]>(
+    cachedInitial?.archivedPayments || [],
+  );
+  const [archiveUpdatedAt, setArchiveUpdatedAt] = useState<string>(
+    cachedInitial?.archiveUpdatedAt || '',
+  );
+  const [archivedSummary, setArchivedSummary] = useState<ArchivedSnapshotSummary | null>(
+    cachedInitial?.archivedSummary || null,
+  );
+  const [loadedArchiveStamp, setLoadedArchiveStamp] = useState<string | null>(() => {
+    if (
+      (cachedInitial?.archivedSummary?.archivedPaymentCount ?? 0) > 0 &&
+      (!cachedInitial?.archivedPayments || cachedInitial.archivedPayments.length === 0)
+    ) {
+      return null;
+    }
+    return cachedInitial?.archivedLoadedStamp ?? null;
+  });
+  const [loadingArchive, setLoadingArchive] = useState(false);
   const [dutyRecords, setDutyRecords] = useState<DutyRecord[]>(cachedInitial?.dutyRecords || []);
   const [expenses, setExpenses] = useState<Expense[]>(cachedInitial?.expenses || []);
   const [loading, setLoading] = useState(!cachedInitial);
@@ -89,6 +127,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>(TabId.FUND);
   const [isTreasurer, setIsTreasurer] = useState(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
+
+  useEffect(() => {
+    applyThemeToDocument(theme);
+    persistTheme(theme);
+  }, [theme]);
 
   // Google Drive Auth State (Access Token stored strictly in memory!)
   const [driveUser, setDriveUser] = useState<User | null>(null);
@@ -114,6 +158,8 @@ export default function App() {
     }, 4200);
   }, []);
 
+  const proofRequestSeqRef = useRef(0);
+
   const openProofViewer = useCallback(
     (
       title: string,
@@ -122,6 +168,55 @@ export default function App() {
       subtitle?: string,
       isLoading = false,
     ) => {
+      const requestSeq = ++proofRequestSeqRef.current;
+
+      if (imageUrl && imageUrl.startsWith('lazy:')) {
+        const [, kind, docId] = imageUrl.split(':');
+        setProofViewer({
+          open: true,
+          title,
+          imageUrl: undefined,
+          driveUrl,
+          subtitle,
+          loading: true,
+        });
+
+        const fetcher =
+          kind === 'payment'
+            ? fetchCanonicalPaymentSlip(docId)
+            : kind === 'duty'
+            ? fetchCanonicalDutySlip(docId)
+            : kind === 'expense'
+            ? fetchCanonicalExpenseReceipt(docId)
+            : Promise.resolve('');
+
+        fetcher
+          .then((resolvedUrl) => {
+            if (proofRequestSeqRef.current !== requestSeq) return;
+            setProofViewer((prev) => ({
+              ...prev,
+              imageUrl: resolvedUrl || undefined,
+              loading: false,
+              subtitle:
+                resolvedUrl || driveUrl
+                  ? prev.subtitle
+                  : 'ไม่พบรูปสลิปในฐานข้อมูล (อาจถูกล้างหรือยังไม่ได้อัปโหลด)',
+            }));
+          })
+          .catch(() => {
+            if (proofRequestSeqRef.current !== requestSeq) return;
+            setProofViewer((prev) => ({
+              ...prev,
+              imageUrl: undefined,
+              loading: false,
+              subtitle: driveUrl
+                ? prev.subtitle
+                : 'ไม่สามารถโหลดภาพสลิปได้ชั่วคราว (ออฟไลน์หรือติดโควตาฐานข้อมูล)',
+            }));
+          });
+        return;
+      }
+
       setProofViewer({
         open: true,
         title,
@@ -165,9 +260,17 @@ export default function App() {
           setLoading(false);
         },
         onRounds: (list) => setFundRounds(list),
-        onPayments: (list) => setPayments(list),
+        onPayments: (list) => setActivePayments(list),
         onDutyRecords: (list) => setDutyRecords(list),
         onExpenses: (list) => setExpenses(list),
+        onArchiveMeta: (meta) => {
+          setArchiveUpdatedAt(meta.archiveUpdatedAt);
+          setArchivedSummary(meta.archivedSummary);
+          if (meta.archivedSummary && meta.archivedSummary.archivedPaymentCount === 0) {
+            setArchivedPayments([]);
+            setLoadedArchiveStamp(meta.archiveUpdatedAt || 'empty');
+          }
+        },
         onStatusChange: (status) => {
           setOfflineStatus(status);
           setLoading(false);
@@ -186,6 +289,39 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Load closed-round archive payments ON DEMAND only when user visits History or Settings
+  useEffect(() => {
+    const needsArchive = activeTab === TabId.HISTORY || activeTab === TabId.SETTINGS;
+    if (!needsArchive) return;
+
+    const hasArchivedPayments = archivedSummary
+      ? archivedSummary.archivedPaymentCount > 0
+      : fundRounds.some((r) => r.status === 'closed');
+    if (!hasArchivedPayments) return;
+
+    const targetStamp = archiveUpdatedAt || 'initial';
+    if (loadedArchiveStamp === targetStamp) return;
+
+    let cancelled = false;
+    setLoadingArchive(true);
+    fetchArchivedPayments(archiveUpdatedAt || undefined)
+      .then((list) => {
+        if (cancelled) return;
+        setArchivedPayments(list);
+        setLoadedArchiveStamp(targetStamp);
+      })
+      .catch(() => {
+        // Keep cached archived payments if offline/quota exceeded
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingArchive(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, archivedSummary, archiveUpdatedAt, loadedArchiveStamp, fundRounds]);
+
   // Persist local cache whenever data updates (never stores OAuth tokens!)
   useEffect(() => {
     if (!settings.updatedAt && students.length === 0) return;
@@ -193,11 +329,26 @@ export default function App() {
       settings,
       students,
       fundRounds,
-      payments,
+      payments: activePayments,
+      archivedPayments,
+      archiveUpdatedAt,
+      archivedLoadedStamp: loadedArchiveStamp,
+      archivedSummary,
       dutyRecords,
       expenses,
     });
-  }, [settings, students, fundRounds, payments, dutyRecords, expenses]);
+  }, [
+    settings,
+    students,
+    fundRounds,
+    activePayments,
+    archivedPayments,
+    archiveUpdatedAt,
+    loadedArchiveStamp,
+    archivedSummary,
+    dutyRecords,
+    expenses,
+  ]);
 
   // Listen to Firebase Auth state for Google Drive sign-in
   useEffect(() => {
@@ -220,10 +371,44 @@ export default function App() {
     }
   }, [isTreasurer, activeTab]);
 
+  const payments = useMemo(
+    () => mergeActiveAndArchivedPayments(activePayments, archivedPayments),
+    [activePayments, archivedPayments],
+  );
+
+  const hasCurrentArchiveLoaded = useMemo(() => {
+    if (!archivedSummary) return true;
+    if (archivedSummary.archivedPaymentCount === 0) return true;
+    if (archivedPayments.length === 0) return false;
+    const targetStamp = archiveUpdatedAt || 'initial';
+    return loadedArchiveStamp === targetStamp;
+  }, [archivedSummary, archivedPayments.length, archiveUpdatedAt, loadedArchiveStamp]);
+
   // Computed KPI, Ledger, and Monthly Chart
   const kpi = useMemo(
-    () => computeKpiSummary(settings, students, fundRounds, payments, dutyRecords, expenses),
-    [settings, students, fundRounds, payments, dutyRecords, expenses],
+    () =>
+      hasCurrentArchiveLoaded
+        ? computeKpiSummary(settings, students, fundRounds, payments, dutyRecords, expenses, null)
+        : computeKpiSummary(
+            settings,
+            students,
+            fundRounds,
+            activePayments,
+            dutyRecords,
+            expenses,
+            archivedSummary,
+          ),
+    [
+      hasCurrentArchiveLoaded,
+      settings,
+      students,
+      fundRounds,
+      payments,
+      activePayments,
+      dutyRecords,
+      expenses,
+      archivedSummary,
+    ],
   );
 
   const ledgerEntries = useMemo(
@@ -296,7 +481,7 @@ export default function App() {
       <NeonWaterBackground />
       <NeonWaterClickEffect />
       {/* Top Bar Contract: 3 clean zones (Wordmark — Nav Tabs — Primary Action) */}
-      <header className="sticky top-0 z-30 h-15 bg-white/82 backdrop-blur-lg border-b border-sky-200/60 shadow-[0_4px_20px_-14px_rgba(14,165,233,0.22)]">
+      <header className="sticky top-0 z-30 h-15 bg-white/82 dark:bg-slate-900/82 backdrop-blur-lg border-b border-sky-200/60 dark:border-slate-800/90 shadow-[0_4px_20px_-14px_rgba(14,165,233,0.22)] dark:shadow-[0_6px_24px_-14px_rgba(2,6,23,0.7)] transition-colors">
         <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-6">
           {/* Zone 1: Brand Wordmark with subtle Sky-Pink Emblem */}
           <button
@@ -310,7 +495,7 @@ export default function App() {
             >
               <Coins className="w-4 h-4" />
             </span>
-            <span className="bg-gradient-to-r from-sky-700 via-sky-600 to-pink-600 bg-clip-text text-transparent">
+            <span className="bg-gradient-to-r from-sky-700 via-sky-600 to-pink-600 dark:from-sky-300 dark:via-cyan-200 dark:to-pink-300 bg-clip-text text-transparent">
               {settings.classroomName || 'กองกลองห้อง2'}
             </span>
           </button>
@@ -318,7 +503,7 @@ export default function App() {
           {/* Zone 2: Desktop Single-Line Navigation */}
           <nav
             aria-label="เมนูหลัก"
-            className="hidden md:flex items-center gap-1.5 text-sm font-medium text-slate-600"
+            className="hidden md:flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300"
           >
             {visibleTabs.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -330,8 +515,8 @@ export default function App() {
                   aria-current={isActive ? 'page' : undefined}
                   className={`px-3.5 py-2 rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     isActive
-                      ? 'bg-gradient-to-r from-sky-50 to-pink-50 text-sky-800 font-semibold shadow-2xs ring-1 ring-sky-200/70'
-                      : 'hover:bg-sky-50/60 hover:text-slate-900'
+                      ? 'bg-gradient-to-r from-sky-50 to-pink-50 dark:from-sky-500/20 dark:to-pink-500/20 text-sky-800 dark:text-sky-100 font-semibold shadow-2xs ring-1 ring-sky-200/70 dark:ring-sky-400/35'
+                      : 'hover:bg-sky-50/60 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   {tab.label}
@@ -373,35 +558,69 @@ export default function App() {
         {offlineStatus.offline && (
           <div
             role="status"
-            className="rounded-2xl bg-amber-50/90 border border-amber-200 px-4 py-3 flex items-center gap-2.5 text-xs sm:text-sm text-amber-900"
+            className="rounded-2xl bg-amber-50/90 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-700/60 px-4 py-3 flex items-center gap-2.5 text-xs sm:text-sm text-amber-900 dark:text-amber-200"
           >
-            <WifiOff className="w-4 h-4 text-amber-600 shrink-0" />
+            <WifiOff className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
             <span>{offlineStatus.message}</span>
           </div>
         )}
 
         {/* Luminous Sky-Pink Classroom Header Strip */}
-        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-sky-100/75 via-white/90 to-pink-100/75 border border-white/90 shadow-[0_8px_28px_-14px_rgba(14,165,233,0.2)] px-5 py-4 sm:px-6 sm:py-5">
+        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-sky-100/75 via-white/90 to-pink-100/75 dark:from-slate-900/90 dark:via-slate-900/85 dark:to-slate-900/90 border border-white/90 dark:border-sky-400/20 shadow-[0_8px_28px_-14px_rgba(14,165,233,0.2)] dark:shadow-[0_14px_34px_-18px_rgba(2,6,23,0.8)] px-5 py-4 sm:px-6 sm:py-5 transition-colors">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -right-12 -top-12 w-44 h-44 rounded-full bg-pink-200/35 blur-2xl"
+            className="pointer-events-none absolute -right-12 -top-12 w-44 h-44 rounded-full bg-pink-200/35 dark:bg-pink-500/15 blur-2xl"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -left-10 -bottom-12 w-40 h-40 rounded-full bg-sky-200/40 blur-2xl"
+            className="pointer-events-none absolute -left-10 -bottom-12 w-40 h-40 rounded-full bg-sky-200/40 dark:bg-sky-500/15 blur-2xl"
           />
           <div className="relative flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="text-xl sm:text-2xl font-bold bg-gradient-to-r from-slate-900 via-sky-900 to-pink-800 bg-clip-text text-transparent">
+              <h1 className="text-xl sm:text-2xl font-bold bg-gradient-to-r from-slate-900 via-sky-900 to-pink-800 dark:from-white dark:via-sky-200 dark:to-pink-200 bg-clip-text text-transparent">
                 {visibleTabs.find((t) => t.id === activeTab)?.fullLabel}
               </h1>
-              <p className="text-xs sm:text-sm text-slate-600 mt-1">
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1">
                 {settings.classroomName} · ปีการศึกษา{' '}
-                <span className="font-money font-semibold text-sky-800">{settings.academicYear}</span> ·
+                <span className="font-money font-semibold text-sky-800 dark:text-sky-300">{settings.academicYear}</span> ·
                 นักเรียน{' '}
-                <span className="font-money font-semibold text-pink-700">{students.length}</span> คน
+                <span className="font-money font-semibold text-pink-700 dark:text-pink-300">{students.length}</span> คน
                 {isTreasurer ? ' · สิทธิ์เหรัญญิกเปิดใช้งานอยู่' : ''}
               </p>
+            </div>
+
+            {/* Light / Dark Mode Segmented Switch */}
+            <div
+              role="group"
+              aria-label="เลือกธีมหน้าจอ"
+              className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/80 dark:bg-slate-800/90 border border-sky-200/70 dark:border-slate-700 shadow-2xs shrink-0"
+            >
+              <button
+                type="button"
+                onClick={() => setTheme('light')}
+                aria-pressed={theme === 'light'}
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                  theme === 'light'
+                    ? 'bg-gradient-to-r from-sky-500 to-pink-500 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5" />
+                โหมดสว่าง
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme('dark')}
+                aria-pressed={theme === 'dark'}
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                  theme === 'dark'
+                    ? 'bg-gradient-to-r from-sky-500 to-pink-500 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Moon className="w-3.5 h-3.5" />
+                โหมดมืด
+              </button>
             </div>
           </div>
         </section>
@@ -411,6 +630,15 @@ export default function App() {
 
         {/* Active Tab View */}
         <div className="pt-1">
+          {loadingArchive && (activeTab === TabId.HISTORY || activeTab === TabId.SETTINGS) && (
+            <div
+              role="status"
+              className="mb-4 rounded-2xl bg-sky-50/90 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800/70 px-4 py-2.5 flex items-center gap-2 text-xs sm:text-sm text-sky-800 dark:text-sky-200"
+            >
+              <Loader2 className="w-4 h-4 animate-spin text-sky-600 dark:text-sky-400 shrink-0" />
+              <span>กำลังโหลดข้อมูลประวัติรอบเก็บเงินที่ปิดแล้ว...</span>
+            </div>
+          )}
           {activeTab === TabId.FUND && (
             <FundTab
               settings={settings}
@@ -433,6 +661,7 @@ export default function App() {
               rounds={fundRounds}
               payments={payments}
               isTreasurer={isTreasurer}
+              isDark={theme === 'dark'}
               onNotify={notify}
               onViewProof={openProofViewer}
             />
@@ -494,7 +723,7 @@ export default function App() {
       {/* Mobile Fixed Bottom Tab Bar (Compact 60px height so Header+Bottom stays < 15% of 844px mobile viewport) */}
       <nav
         aria-label="เมนูหลักมือถือ"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-[60px] bg-white/92 backdrop-blur-lg border-t border-pink-100/90 shadow-[0_-6px_22px_-12px_rgba(236,72,153,0.2)]"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-[60px] bg-white/92 dark:bg-slate-900/92 backdrop-blur-lg border-t border-pink-100/90 dark:border-slate-800 shadow-[0_-6px_22px_-12px_rgba(236,72,153,0.2)] dark:shadow-[0_-8px_24px_-12px_rgba(2,6,23,0.75)] transition-colors"
       >
         <div
           className={`h-full grid items-center ${
@@ -511,7 +740,9 @@ export default function App() {
                 onClick={() => setActiveTab(tab.id)}
                 aria-current={isActive ? 'page' : undefined}
                 className={`relative h-full flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-                  isActive ? 'text-sky-700 font-semibold' : 'text-slate-500'
+                  isActive
+                    ? 'text-sky-700 dark:text-sky-300 font-semibold'
+                    : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 {isActive && (
@@ -520,7 +751,7 @@ export default function App() {
                     className="absolute top-0 left-3 right-3 h-[3px] rounded-b-full bg-gradient-to-r from-sky-500 to-pink-500"
                   />
                 )}
-                <Icon className={`w-[19px] h-[19px] ${isActive ? 'text-pink-600' : ''}`} />
+                <Icon className={`w-[19px] h-[19px] ${isActive ? 'text-pink-600 dark:text-pink-400' : ''}`} />
                 <span className="text-[10px] leading-tight whitespace-nowrap">{tab.label}</span>
               </button>
             );

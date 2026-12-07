@@ -26,13 +26,13 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-gradient-to-br from-sky-50 via-white to-pink-50 flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white border border-pink-100 shadow-lg p-6 text-center space-y-4">
-            <div className="mx-auto w-12 h-12 rounded-2xl bg-pink-50 text-pink-600 flex items-center justify-center">
+        <div className="min-h-screen bg-gradient-to-br from-sky-50 via-white to-pink-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-pink-100 dark:border-slate-800 shadow-lg p-6 text-center space-y-4">
+            <div className="mx-auto w-12 h-12 rounded-2xl bg-pink-50 dark:bg-pink-500/15 text-pink-600 dark:text-pink-400 flex items-center justify-center">
               <AlertTriangle className="w-6 h-6" />
             </div>
-            <h1 className="text-lg font-bold text-slate-900">เกิดข้อผิดพลาดในการแสดงผล</h1>
-            <p className="text-sm text-slate-600 break-words">{this.state.message}</p>
+            <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">เกิดข้อผิดพลาดในการแสดงผล</h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300 break-words">{this.state.message}</p>
             <button
               type="button"
               onClick={() => window.location.reload()}

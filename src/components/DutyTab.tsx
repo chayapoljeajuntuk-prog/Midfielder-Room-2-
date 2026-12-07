@@ -30,9 +30,11 @@ import {
   getDayOfWeekFromIsoDate,
   getTodayIsoDate,
 } from '../utils/formatting';
-import { uploadSlipImageToDrive } from '../services/driveService';
+import { uploadDutySlipToDrive } from '../services/driveService';
 import {
   deleteDutyRecordDoc,
+  fetchCanonicalDutySlip,
+  LAZY_SLIP_MARKER,
   swapStudentsDutyDay,
   upsertDutyRecord,
 } from '../services/firestoreService';
@@ -51,11 +53,11 @@ interface DutyTabProps {
 }
 
 const DAY_COLORS: Record<ActiveDutyDay, string> = {
-  mon: 'border-sky-200/80 bg-gradient-to-b from-sky-50/90 to-white',
-  tue: 'border-pink-200/80 bg-gradient-to-b from-pink-50/90 to-white',
-  wed: 'border-sky-200/80 bg-gradient-to-b from-cyan-50/80 to-white',
-  thu: 'border-pink-200/80 bg-gradient-to-b from-rose-50/80 to-white',
-  fri: 'border-sky-300/75 bg-gradient-to-b from-sky-100/65 via-white to-pink-50/65',
+  mon: 'border-sky-200/80 bg-gradient-to-b from-sky-50/90 to-white dark:border-sky-800/60 dark:from-sky-950/55 dark:to-slate-900/80',
+  tue: 'border-pink-200/80 bg-gradient-to-b from-pink-50/90 to-white dark:border-pink-800/60 dark:from-pink-950/50 dark:to-slate-900/80',
+  wed: 'border-sky-200/80 bg-gradient-to-b from-cyan-50/80 to-white dark:border-cyan-800/60 dark:from-cyan-950/50 dark:to-slate-900/80',
+  thu: 'border-pink-200/80 bg-gradient-to-b from-rose-50/80 to-white dark:border-rose-800/60 dark:from-rose-950/50 dark:to-slate-900/80',
+  fri: 'border-sky-300/75 bg-gradient-to-b from-sky-100/65 via-white to-pink-50/65 dark:border-sky-700/60 dark:from-sky-950/55 dark:via-slate-900/85 dark:to-pink-950/45',
 };
 
 export function DutyTab({
@@ -304,14 +306,17 @@ export function DutyTab({
 
       if (driveAccessToken && slipDataUrl && student) {
         try {
-          const uploaded = await uploadSlipImageToDrive(
-            driveAccessToken,
-            settings.driveFolderId,
-            student.number,
-            `${student.firstName} ${student.lastName}`,
-            payload.transferDateTime.slice(0, 10),
+          const uploaded = await uploadDutySlipToDrive({
+            accessToken: driveAccessToken,
+            rootFolderId: settings.driveFolderId,
+            classroomName: settings.classroomName,
+            studentNumber: student.number,
+            studentName: `${student.firstName} ${student.lastName}`,
+            dutyDate: payingRecord.date,
+            paymentDate: payload.transferDateTime.slice(0, 10),
+            fineAmount: payingRecord.fineAmount,
             slipDataUrl,
-          );
+          });
           driveFileId = uploaded.id;
           driveFileUrl = uploaded.webViewLink;
           driveFileName = uploaded.name;
@@ -355,18 +360,27 @@ export function DutyTab({
 
       if (driveAccessToken && slipDataUrl && !driveFileId && student) {
         try {
-          const uploaded = await uploadSlipImageToDrive(
-            driveAccessToken,
-            settings.driveFolderId,
-            student.number,
-            `${student.firstName} ${student.lastName}`,
-            (rec.transferDateTime || rec.date).slice(0, 10),
-            slipDataUrl,
-          );
-          driveFileId = uploaded.id;
-          driveFileUrl = uploaded.webViewLink;
-          driveFileName = uploaded.name;
-          slipDataUrl = ''; // Clear slip from Firestore immediately after Drive upload
+          const resolvedSlip =
+            slipDataUrl === LAZY_SLIP_MARKER
+              ? await fetchCanonicalDutySlip(rec.id)
+              : slipDataUrl;
+          if (resolvedSlip && resolvedSlip.startsWith('data:image/')) {
+            const uploaded = await uploadDutySlipToDrive({
+              accessToken: driveAccessToken,
+              rootFolderId: settings.driveFolderId,
+              classroomName: settings.classroomName,
+              studentNumber: student.number,
+              studentName: `${student.firstName} ${student.lastName}`,
+              dutyDate: rec.date,
+              paymentDate: (rec.transferDateTime || rec.date).slice(0, 10),
+              fineAmount: rec.fineAmount,
+              slipDataUrl: resolvedSlip,
+            });
+            driveFileId = uploaded.id;
+            driveFileUrl = uploaded.webViewLink;
+            driveFileName = uploaded.name;
+            slipDataUrl = ''; // Clear slip from Firestore immediately after Drive upload
+          }
         } catch {
           // Allow approval even if Drive upload fails
         }
@@ -411,11 +425,11 @@ export function DutyTab({
       <section className="rounded-2xl glass-card p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
               ตารางเวรทำความสะอาดประจำวัน (จันทร์ – ศุกร์)
             </h2>
-            <p className="text-xs sm:text-sm text-slate-500">
-              ค่าปรับขาดเวรเริ่มต้น <span className="font-money font-semibold text-pink-600">{formatMoney(settings.defaultDutyFine)}</span> / ครั้ง
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+              ค่าปรับขาดเวรเริ่มต้น <span className="font-money font-semibold text-pink-600 dark:text-pink-400">{formatMoney(settings.defaultDutyFine)}</span> / ครั้ง
             </p>
           </div>
 
@@ -423,7 +437,7 @@ export function DutyTab({
             <button
               type="button"
               onClick={() => setSwapModalOpen(true)}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/60 text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeftRight className="w-4 h-4" />
               สลับวันเวรนักเรียน
@@ -439,14 +453,14 @@ export function DutyTab({
                 key={day}
                 className={`rounded-2xl border p-3.5 flex flex-col gap-2.5 ${DAY_COLORS[day]}`}
               >
-                <div className="flex items-center justify-between border-b border-slate-900/5 pb-2">
-                  <h3 className="text-sm font-bold text-slate-900">
+                <div className="flex items-center justify-between border-b border-slate-900/5 dark:border-white/10 pb-2">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                     {DUTY_DAY_LABELS[day as DutyDay]}
                   </h3>
-                  <span className="text-xs font-money text-slate-600">{list.length} คน</span>
+                  <span className="text-xs font-money text-slate-600 dark:text-slate-400">{list.length} คน</span>
                 </div>
                 {list.length === 0 ? (
-                  <p className="text-xs text-slate-500 py-2">ยังไม่มีรายชื่อเวร</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 py-2">ยังไม่มีรายชื่อเวร</p>
                 ) : (
                   <ul className="space-y-1.5">
                     {list.map((s) => {
@@ -457,10 +471,10 @@ export function DutyTab({
                             type="button"
                             onClick={() => setStatsStudent(s)}
                             aria-label={`ดูสถิติการทำเวรของ ${getStudentShortName(s)}`}
-                            className="w-full text-left text-sm text-slate-800 flex items-center justify-between gap-2 bg-white/80 hover:bg-sky-50/90 hover:text-sky-800 rounded-xl px-2.5 py-1.5 min-h-[36px] transition-colors cursor-pointer group"
+                            className="w-full text-left text-sm text-slate-800 dark:text-slate-100 flex items-center justify-between gap-2 bg-white/80 hover:bg-sky-50/90 hover:text-sky-800 dark:bg-slate-800/80 dark:hover:bg-sky-950/70 dark:hover:text-sky-200 rounded-xl px-2.5 py-1.5 min-h-[36px] transition-colors cursor-pointer group"
                           >
                             <span className="truncate">
-                              <span className="font-money text-xs text-slate-500 mr-1.5">
+                              <span className="font-money text-xs text-slate-500 dark:text-slate-400 mr-1.5">
                                 {String(s.number).padStart(2, '0')}
                               </span>
                               <span className="group-hover:underline underline-offset-2">
@@ -469,7 +483,7 @@ export function DutyTab({
                               </span>
                             </span>
                             {missed > 0 && (
-                              <span className="text-[11px] font-money font-semibold text-rose-600 shrink-0">
+                              <span className="text-[11px] font-money font-semibold text-rose-600 dark:text-rose-400 shrink-0">
                                 ขาด {missed}
                               </span>
                             )}
@@ -490,12 +504,12 @@ export function DutyTab({
         <section className="rounded-2xl glass-card-pink p-4 sm:p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-pink-50 text-pink-600 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-pink-50 text-pink-600 dark:bg-pink-950/60 dark:text-pink-400 flex items-center justify-center shrink-0">
                 <CalendarCheck2 className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-base font-bold text-slate-900">เช็คชื่อเวรรายวัน (เหรัญญิก)</h2>
-                <p className="text-xs text-slate-500">
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">เช็คชื่อเวรรายวัน (เหรัญญิก)</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   เลือกวันที่เพื่อเช็คชื่อ · กดที่ชื่อนักเรียนเพื่อดูสถิติการทำเวรและค่าปรับย้อนหลังก่อนปรับ
                 </p>
               </div>
@@ -507,7 +521,7 @@ export function DutyTab({
                 value={checkDate}
                 onChange={(e) => setCheckDate(e.target.value)}
                 aria-label="เลือกวันที่เช็คชื่อเวร"
-                className="min-h-[42px] px-3 rounded-xl border border-slate-200 focus:border-sky-500 outline-none text-sm font-money"
+                className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 text-slate-900 dark:text-slate-100 focus:border-sky-500 outline-none text-sm font-money"
               />
               <button
                 type="button"
@@ -515,7 +529,7 @@ export function DutyTab({
                 className={`min-h-[42px] px-3 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
                   showAllForCheck
                     ? 'bg-sky-600 border-sky-600 text-white'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 dark:bg-slate-800/90 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-700'
                 }`}
               >
                 {showAllForCheck
@@ -526,11 +540,11 @@ export function DutyTab({
           </div>
 
           {checkInStudents.length === 0 ? (
-            <div className="rounded-xl bg-slate-50 p-5 text-center text-sm text-slate-500">
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-5 text-center text-sm text-slate-500 dark:text-slate-400">
               ไม่มีนักเรียนประจำเวร{DUTY_DAY_LABELS[selectedDayOfWeek as DutyDay]} — กดปุ่มเพื่อแสดงรายชื่อทุกคนได้
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 border border-slate-100 rounded-2xl overflow-hidden">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-100 dark:border-slate-800 rounded-2xl overflow-hidden">
               {checkInStudents.map((student) => {
                 const existing = recordsOnCheckDate.get(student.id);
                 const defaultFine = getEffectiveFineForStudent(student, settings);
@@ -542,10 +556,10 @@ export function DutyTab({
                 return (
                   <div
                     key={student.id}
-                    className="p-3.5 bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                    className="p-3.5 bg-white dark:bg-slate-900/75 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-8 h-8 rounded-lg bg-sky-50 text-sky-700 font-money font-bold text-xs flex items-center justify-center shrink-0">
+                      <span className="w-8 h-8 rounded-lg bg-sky-50 text-sky-700 dark:bg-sky-950/70 dark:text-sky-300 font-money font-bold text-xs flex items-center justify-center shrink-0">
                         {String(student.number).padStart(2, '0')}
                       </span>
                       <div className="min-w-0">
@@ -553,15 +567,15 @@ export function DutyTab({
                           type="button"
                           onClick={() => setStatsStudent(student)}
                           aria-label={`ดูสถิติการทำเวรของ ${getStudentShortName(student)}`}
-                          className="text-left text-sm font-semibold text-slate-900 hover:text-sky-700 inline-flex items-center gap-1.5 max-w-full cursor-pointer group"
+                          className="text-left text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-sky-700 dark:hover:text-sky-300 inline-flex items-center gap-1.5 max-w-full cursor-pointer group"
                         >
                           <span className="truncate group-hover:underline underline-offset-2">
                             {getStudentShortName(student)}
                             {student.nickname ? ` (${student.nickname})` : ''}
                           </span>
-                          <BarChart2 className="w-3.5 h-3.5 text-sky-500 shrink-0 opacity-75 group-hover:opacity-100" />
+                          <BarChart2 className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0 opacity-75 group-hover:opacity-100" />
                         </button>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
                           {existing
                             ? existing.status === 'done'
                               ? 'บันทึกแล้ว: ทำเวรแล้ว'
@@ -572,7 +586,7 @@ export function DutyTab({
                           {(missedCountByStudent.get(student.id) || 0) > 0 && (
                             <>
                               <span aria-hidden="true"> · </span>
-                              <span className="text-rose-600 font-medium font-money">
+                              <span className="text-rose-600 dark:text-rose-400 font-medium font-money">
                                 ขาดเวรสะสม {missedCountByStudent.get(student.id)} ครั้ง
                               </span>
                             </>
@@ -585,7 +599,7 @@ export function DutyTab({
                       <div className="flex items-center gap-1.5">
                         <label
                           htmlFor={`fine-input-${student.id}`}
-                          className="text-xs text-slate-500 whitespace-nowrap"
+                          className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap"
                         >
                           ค่าปรับ:
                         </label>
@@ -597,7 +611,7 @@ export function DutyTab({
                           onChange={(e) =>
                             setFineOverrides((prev) => ({ ...prev, [student.id]: e.target.value }))
                           }
-                          className="w-20 min-h-[38px] px-2 rounded-lg border border-slate-200 text-xs font-money text-right"
+                          className="w-20 min-h-[38px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-xs font-money text-right"
                         />
                       </div>
 
@@ -607,7 +621,7 @@ export function DutyTab({
                         onChange={(e) =>
                           setSwapTargets((prev) => ({ ...prev, [student.id]: e.target.value }))
                         }
-                        className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 text-xs bg-white max-w-[140px]"
+                        className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 max-w-[140px]"
                       >
                         <option value="">สลับกับ...</option>
                         {students
@@ -626,7 +640,7 @@ export function DutyTab({
                         className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                           existing?.status === 'done'
                             ? 'bg-emerald-600 text-white'
-                            : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                            : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/60'
                         }`}
                       >
                         ทำเวรแล้ว
@@ -638,7 +652,7 @@ export function DutyTab({
                         className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                           existing?.status === 'missed'
                             ? 'bg-rose-600 text-white'
-                            : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
+                            : 'bg-rose-50 text-rose-700 hover:bg-rose-100 dark:bg-rose-950/60 dark:text-rose-300 dark:hover:bg-rose-900/60'
                         }`}
                       >
                         ขาดเวร
@@ -650,7 +664,7 @@ export function DutyTab({
                         className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                           existing?.status === 'swapped'
                             ? 'bg-sky-600 text-white'
-                            : 'bg-sky-50 text-sky-700 hover:bg-sky-100'
+                            : 'bg-sky-50 text-sky-700 hover:bg-sky-100 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/60'
                         }`}
                       >
                         สลับเวร
@@ -666,17 +680,17 @@ export function DutyTab({
 
       {/* Duty History & Fine Payments */}
       <section className="rounded-2xl glass-card overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-sky-100/80 bg-gradient-to-r from-sky-50/40 via-white/60 to-pink-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="p-4 sm:p-5 border-b border-sky-100/80 dark:border-slate-800 bg-gradient-to-r from-sky-50/40 via-white/60 to-pink-50/40 dark:from-sky-950/35 dark:via-slate-900/70 dark:to-pink-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
               ประวัติการทำเวรและค่าปรับ
             </h2>
-            <p className="text-xs sm:text-sm text-slate-500">
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
               ตรวจสอบย้อนหลัง แจ้งชำระค่าปรับพร้อมแนบสลิป หรือแก้ไขประวัติเวร
             </p>
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/90 rounded-xl">
             {[
               { id: 'all', label: `ทั้งหมด (${dutyRecords.length})` },
               {
@@ -698,8 +712,8 @@ export function DutyTab({
                 onClick={() => setHistoryFilter(f.id as typeof historyFilter)}
                 className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                   historyFilter === f.id
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-slate-50'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
                 }`}
               >
                 {f.label}
@@ -709,34 +723,34 @@ export function DutyTab({
         </div>
 
         {filteredHistory.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
+          <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
             ยังไม่มีประวัติการเช็คชื่อเวรในหมวดนี้
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
             {filteredHistory.map((rec) => {
               const student = studentMap.get(rec.studentId);
               return (
                 <div
                   key={rec.id}
-                  className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-sky-50/25 transition-colors"
+                  className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-sky-50/25 dark:hover:bg-slate-800/50 transition-colors"
                 >
                   <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
-                      <span className="font-money font-medium text-slate-700">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      <span className="font-money font-medium text-slate-700 dark:text-slate-200">
                         {formatThaiBuddhistDate(rec.date)}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>{DUTY_DAY_LABELS[rec.dayOfWeek as DutyDay]}</span>
                       <span aria-hidden="true">·</span>
                       {rec.status === 'done' && (
-                        <span className="text-emerald-700 font-semibold">ทำเวรแล้ว</span>
+                        <span className="text-emerald-700 dark:text-emerald-400 font-semibold">ทำเวรแล้ว</span>
                       )}
                       {rec.status === 'swapped' && (
-                        <span className="text-sky-700 font-semibold">สลับเวร</span>
+                        <span className="text-sky-700 dark:text-sky-400 font-semibold">สลับเวร</span>
                       )}
                       {rec.status === 'missed' && (
-                        <span className="text-rose-600 font-semibold">
+                        <span className="text-rose-600 dark:text-rose-400 font-semibold">
                           ขาดเวร · ค่าปรับ <span className="font-money">{formatMoney(rec.fineAmount)}</span>
                         </span>
                       )}
@@ -746,33 +760,33 @@ export function DutyTab({
                         type="button"
                         onClick={() => setStatsStudent(student)}
                         aria-label={`ดูสถิติการทำเวรของ ${getStudentShortName(student)}`}
-                        className="text-left text-sm font-semibold text-slate-900 hover:text-sky-700 inline-flex items-center gap-1.5 cursor-pointer group"
+                        className="text-left text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-sky-700 dark:hover:text-sky-300 inline-flex items-center gap-1.5 cursor-pointer group"
                       >
                         <span className="group-hover:underline underline-offset-2">
                           เลขที่ {student.number} {getStudentShortName(student)}
                         </span>
-                        <BarChart2 className="w-3.5 h-3.5 text-sky-500 shrink-0 opacity-70 group-hover:opacity-100" />
+                        <BarChart2 className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 shrink-0 opacity-70 group-hover:opacity-100" />
                       </button>
                     ) : (
-                      <p className="text-sm font-semibold text-slate-900">ไม่พบข้อมูลนักเรียน</p>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">ไม่พบข้อมูลนักเรียน</p>
                     )}
                     <div className="flex flex-wrap items-center gap-x-2 text-xs">
                       {rec.status === 'missed' && rec.fineStatus === 'unpaid' && (
-                        <span className="inline-flex items-center gap-1 text-rose-600 font-medium">
+                        <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-medium">
                           <XCircle className="w-3.5 h-3.5" /> ค้างชำระค่าปรับ
                         </span>
                       )}
                       {rec.status === 'missed' && rec.fineStatus === 'pending' && (
-                        <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
+                        <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-medium">
                           <Clock className="w-3.5 h-3.5" /> รอเหรัญญิกตรวจสลิปค่าปรับ
                         </span>
                       )}
                       {rec.status === 'missed' && rec.fineStatus === 'paid' && (
-                        <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
                           <CheckCircle2 className="w-3.5 h-3.5" /> ชำระค่าปรับแล้ว
                         </span>
                       )}
-                      {rec.note && <span className="text-slate-500">หมายเหตุ: {rec.note}</span>}
+                      {rec.note && <span className="text-slate-500 dark:text-slate-400">หมายเหตุ: {rec.note}</span>}
                     </div>
                   </div>
 
@@ -783,12 +797,14 @@ export function DutyTab({
                         onClick={() =>
                           onViewProof(
                             `สลิปค่าปรับเวร — ${student ? getStudentShortName(student) : ''}`,
-                            rec.slipDataUrl || undefined,
+                            rec.slipDataUrl === LAZY_SLIP_MARKER
+                              ? `lazy:duty:${rec.id}`
+                              : rec.slipDataUrl || undefined,
                             rec.driveFileUrl || undefined,
                             `${formatThaiBuddhistDate(rec.date)} · ${formatMoney(rec.fineAmount)}`,
                           )
                         }
-                        className="min-h-[38px] px-3 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                        className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" /> ดูสลิป
                       </button>
@@ -816,7 +832,7 @@ export function DutyTab({
                         <button
                           type="button"
                           onClick={() => handleRejectFine(rec)}
-                          className="min-h-[38px] px-3 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
+                          className="min-h-[38px] px-3 rounded-xl border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-xs font-semibold cursor-pointer"
                         >
                           ปฏิเสธ
                         </button>
@@ -829,7 +845,7 @@ export function DutyTab({
                           type="button"
                           onClick={() => openEditModal(rec)}
                           aria-label={`แก้ไขประวัติเวรของ ${student?.firstName || ''}`}
-                          className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-sky-50 hover:text-sky-700 cursor-pointer"
+                          className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-sky-50 dark:hover:bg-sky-950/60 hover:text-sky-700 dark:hover:text-sky-300 cursor-pointer"
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
@@ -837,7 +853,7 @@ export function DutyTab({
                           type="button"
                           onClick={() => setDeletingRecord(rec)}
                           aria-label={`ลบประวัติเวรของ ${student?.firstName || ''}`}
-                          className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -861,7 +877,7 @@ export function DutyTab({
       >
         <form onSubmit={handleSwapDutyDays} className="space-y-4">
           <div>
-            <label htmlFor="swap-student-a" className="block text-sm font-medium text-slate-700 mb-1">
+            <label htmlFor="swap-student-a" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
               นักเรียนคนที่ 1
             </label>
             <select
@@ -869,7 +885,7 @@ export function DutyTab({
               required
               value={swapStudentA}
               onChange={(e) => setSwapStudentA(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm bg-white"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
             >
               <option value="">-- เลือกนักเรียน --</option>
               {students.map((s) => (
@@ -881,7 +897,7 @@ export function DutyTab({
           </div>
 
           <div>
-            <label htmlFor="swap-student-b" className="block text-sm font-medium text-slate-700 mb-1">
+            <label htmlFor="swap-student-b" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
               นักเรียนคนที่ 2
             </label>
             <select
@@ -889,7 +905,7 @@ export function DutyTab({
               required
               value={swapStudentB}
               onChange={(e) => setSwapStudentB(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm bg-white"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
             >
               <option value="">-- เลือกนักเรียน --</option>
               {students
@@ -906,7 +922,7 @@ export function DutyTab({
             <button
               type="button"
               onClick={() => setSwapModalOpen(false)}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50 cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
             >
               ยกเลิก
             </button>
@@ -937,7 +953,7 @@ export function DutyTab({
       >
         <form onSubmit={handleSaveEditRecord} className="space-y-4">
           <div>
-            <label htmlFor="edit-duty-status" className="block text-sm font-medium text-slate-700 mb-1">
+            <label htmlFor="edit-duty-status" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
               สถานะเวร
             </label>
             <select
@@ -946,7 +962,7 @@ export function DutyTab({
               onChange={(e) =>
                 setEditForm((f) => ({ ...f, status: e.target.value as DutyRecord['status'] }))
               }
-              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm bg-white"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
             >
               <option value="done">ทำเวรแล้ว</option>
               <option value="missed">ขาดเวร</option>
@@ -957,7 +973,7 @@ export function DutyTab({
           {editForm.status === 'missed' && (
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="edit-fine-amount" className="block text-sm font-medium text-slate-700 mb-1">
+                <label htmlFor="edit-fine-amount" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                   ยอดค่าปรับ (บาท)
                 </label>
                 <input
@@ -966,11 +982,11 @@ export function DutyTab({
                   min={0}
                   value={editForm.fineAmount}
                   onChange={(e) => setEditForm((f) => ({ ...f, fineAmount: e.target.value }))}
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm font-money"
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm font-money"
                 />
               </div>
               <div>
-                <label htmlFor="edit-fine-status" className="block text-sm font-medium text-slate-700 mb-1">
+                <label htmlFor="edit-fine-status" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                   สถานะค่าปรับ
                 </label>
                 <select
@@ -982,7 +998,7 @@ export function DutyTab({
                       fineStatus: e.target.value as DutyRecord['fineStatus'],
                     }))
                   }
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm bg-white"
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                 >
                   <option value="unpaid">ค้างชำระ</option>
                   <option value="pending">รอตรวจสอบ</option>
@@ -993,7 +1009,7 @@ export function DutyTab({
           )}
 
           <div>
-            <label htmlFor="edit-duty-note" className="block text-sm font-medium text-slate-700 mb-1">
+            <label htmlFor="edit-duty-note" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
               หมายเหตุ
             </label>
             <input
@@ -1002,7 +1018,7 @@ export function DutyTab({
               maxLength={300}
               value={editForm.note}
               onChange={(e) => setEditForm((f) => ({ ...f, note: e.target.value }))}
-              className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm"
+              className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm"
             />
           </div>
 
@@ -1010,7 +1026,7 @@ export function DutyTab({
             <button
               type="button"
               onClick={() => setEditingRecord(null)}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50 cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
             >
               ยกเลิก
             </button>

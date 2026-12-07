@@ -28,9 +28,11 @@ import {
   partitionFundRounds,
 } from '../utils/finance';
 import { formatThaiBuddhistDate, getTodayIsoDate } from '../utils/formatting';
-import { uploadSlipImageToDrive } from '../services/driveService';
+import { uploadFundSlipToDrive } from '../services/driveService';
 import {
   deleteFundRoundAndPayments,
+  fetchCanonicalPaymentSlip,
+  LAZY_SLIP_MARKER,
   updateFundRoundStatus,
   upsertFundPayment,
   upsertFundRound,
@@ -242,21 +244,25 @@ export function FundTab({
       let driveFileUrl = '';
       let driveFileName = '';
 
-      // If Google Drive is connected and slip attached, upload directly to Drive and clear Firestore slip!
+      // If Google Drive is connected and slip attached, upload directly into organized Drive folders and clear Firestore slip!
       if (driveAccessToken && slipDataUrl) {
         try {
-          const uploaded = await uploadSlipImageToDrive(
-            driveAccessToken,
-            settings.driveFolderId,
-            payingStudent.number,
-            `${payingStudent.firstName} ${payingStudent.lastName}`,
-            payload.transferDateTime.slice(0, 10),
+          const uploaded = await uploadFundSlipToDrive({
+            accessToken: driveAccessToken,
+            rootFolderId: settings.driveFolderId,
+            classroomName: settings.classroomName,
+            studentNumber: payingStudent.number,
+            studentName: `${payingStudent.firstName} ${payingStudent.lastName}`,
+            roundTitle: activeRound.title,
+            roundDueDate: activeRound.dueDate,
+            paymentDate: payload.transferDateTime.slice(0, 10),
+            amount: activeRound.amountPerStudent,
             slipDataUrl,
-          );
+          });
           driveFileId = uploaded.id;
           driveFileUrl = uploaded.webViewLink;
           driveFileName = uploaded.name;
-          slipDataUrl = ''; // Immediately clear slip image from Firestore to save storage
+          slipDataUrl = ''; // Immediately clear slip image from Firestore to save quota & storage
         } catch (driveErr) {
           onNotify(
             'info',
@@ -308,21 +314,31 @@ export function FundTab({
       let driveFileUrl = payment.driveFileUrl;
       let driveFileName = payment.driveFileName;
 
-      // Upload slip to Google Drive on approval if token available & slip still in Firestore
+      // Upload slip to organized Google Drive folder on approval if token available & slip still in Firestore
       if (driveAccessToken && slipDataUrl && !driveFileId) {
         try {
-          const uploaded = await uploadSlipImageToDrive(
-            driveAccessToken,
-            settings.driveFolderId,
-            student.number,
-            `${student.firstName} ${student.lastName}`,
-            (payment.transferDateTime || payment.submittedAt).slice(0, 10),
-            slipDataUrl,
-          );
-          driveFileId = uploaded.id;
-          driveFileUrl = uploaded.webViewLink;
-          driveFileName = uploaded.name;
-          slipDataUrl = ''; // Immediately remove slip image from Firestore to save quota/space
+          const resolvedSlip =
+            slipDataUrl === LAZY_SLIP_MARKER
+              ? await fetchCanonicalPaymentSlip(payment.id)
+              : slipDataUrl;
+          if (resolvedSlip && resolvedSlip.startsWith('data:image/')) {
+            const uploaded = await uploadFundSlipToDrive({
+              accessToken: driveAccessToken,
+              rootFolderId: settings.driveFolderId,
+              classroomName: settings.classroomName,
+              studentNumber: student.number,
+              studentName: `${student.firstName} ${student.lastName}`,
+              roundTitle: activeRound.title,
+              roundDueDate: activeRound.dueDate,
+              paymentDate: (payment.transferDateTime || payment.submittedAt).slice(0, 10),
+              amount: payment.amount,
+              slipDataUrl: resolvedSlip,
+            });
+            driveFileId = uploaded.id;
+            driveFileUrl = uploaded.webViewLink;
+            driveFileName = uploaded.name;
+            slipDataUrl = ''; // Immediately remove slip image from Firestore to save quota/space
+          }
         } catch (driveErr) {
           onNotify(
             'info',
@@ -407,8 +423,8 @@ export function FundTab({
       <div className="rounded-2xl glass-card p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">รอบเก็บเงินที่กำลังดำเนินการ</h2>
-            <p className="text-xs sm:text-sm text-slate-500">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">รอบเก็บเงินที่กำลังดำเนินการ</h2>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
               เลือกรอบเก็บเงินเพื่อตรวจสอบสถานะหรือแจ้งชำระเงิน · รอบที่เก็บครบแล้วจะย้ายไปหน้าประวัติอัตโนมัติ
             </p>
           </div>
@@ -417,9 +433,9 @@ export function FundTab({
               <button
                 type="button"
                 onClick={onGoToHistory}
-                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-sky-200 text-sky-800 hover:bg-sky-50 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-sky-200 dark:border-sky-700/60 text-sky-800 dark:text-sky-200 hover:bg-sky-50 dark:hover:bg-slate-700 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
               >
-                <FolderCheck className="w-4 h-4 text-emerald-600" />
+                <FolderCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 ดูรอบที่เก็บครบแล้ว ({completedRounds.length})
               </button>
             )}
@@ -438,14 +454,14 @@ export function FundTab({
 
         {activeRounds.length === 0 ? (
           completedRounds.length > 0 ? (
-            <div className="rounded-2xl bg-gradient-to-r from-sky-50/75 via-white to-pink-50/70 border border-sky-100 p-7 text-center space-y-2.5">
+            <div className="rounded-2xl bg-gradient-to-r from-sky-50/75 via-white to-pink-50/70 dark:from-slate-800/80 dark:via-slate-900/90 dark:to-slate-800/80 border border-sky-100 dark:border-slate-700 p-7 text-center space-y-2.5">
               <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-400 to-sky-500 text-white flex items-center justify-center mx-auto shadow-sm">
                 <FolderCheck className="w-5 h-5" />
               </div>
-              <p className="text-sm sm:text-base font-bold text-slate-900">
+              <p className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
                 เก็บเงินครบทุกรอบแล้ว!
               </p>
-              <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
                 รอบเก็บเงินที่ครบแล้วทั้งหมด {completedRounds.length} รอบ ถูกย้ายไปจัดเก็บเป็นโฟลเดอร์ไว้ในหน้าประวัติการเก็บเงินเรียบร้อยแล้ว
               </p>
               {onGoToHistory && (
@@ -462,9 +478,9 @@ export function FundTab({
               )}
             </div>
           ) : (
-            <div className="rounded-2xl bg-sky-50/50 border border-dashed border-sky-200 p-8 text-center space-y-2">
-              <p className="text-sm font-semibold text-slate-700">ยังไม่มีรอบเก็บเงินกองกลาง</p>
-              <p className="text-xs text-slate-500">
+            <div className="rounded-2xl bg-sky-50/50 dark:bg-slate-800/60 border border-dashed border-sky-200 dark:border-slate-700 p-8 text-center space-y-2">
+              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">ยังไม่มีรอบเก็บเงินกองกลาง</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 {isTreasurer
                   ? 'กดปุ่ม "สร้างรอบเก็บเงิน" ด้านบนเพื่อเริ่มต้นเก็บเงินรอบแรก'
                   : 'รอเหรัญญิกสร้างรอบเก็บเงินใหม่'}
@@ -483,19 +499,19 @@ export function FundTab({
                   onClick={() => setSelectedRoundId(r.id)}
                   className={`min-w-[228px] max-w-[276px] text-left rounded-2xl p-3.5 border transition-all shrink-0 cursor-pointer ${
                     isSelected
-                      ? 'bg-gradient-to-br from-sky-50 via-white to-pink-50 border-sky-400 shadow-[0_8px_22px_-12px_rgba(236,72,153,0.32)] ring-1 ring-pink-200/70'
-                      : 'bg-white/80 border-sky-100/90 hover:border-pink-200 hover:bg-white'
+                      ? 'bg-gradient-to-br from-sky-50 via-white to-pink-50 dark:from-sky-950/70 dark:via-slate-900 dark:to-pink-950/50 border-sky-400 dark:border-sky-400/70 shadow-[0_8px_22px_-12px_rgba(236,72,153,0.32)] ring-1 ring-pink-200/70 dark:ring-pink-400/30'
+                      : 'bg-white/80 dark:bg-slate-800/70 border-sky-100/90 dark:border-slate-700/80 hover:border-pink-200 dark:hover:border-sky-500/50 hover:bg-white dark:hover:bg-slate-800'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-slate-500 truncate">{r.category}</span>
-                    <span className="text-xs font-medium text-sky-700 whitespace-nowrap">
+                    <span className="text-xs text-slate-500 dark:text-slate-400 truncate">{r.category}</span>
+                    <span className="text-xs font-medium text-sky-700 dark:text-sky-300 whitespace-nowrap">
                       กำลังเปิดรับ
                     </span>
                   </div>
-                  <p className="mt-1 text-sm font-bold text-slate-900 truncate">{r.title}</p>
-                  <div className="mt-2 flex items-center justify-between text-xs text-slate-600">
-                    <span className="font-money font-semibold text-sky-700">
+                  <p className="mt-1 text-sm font-bold text-slate-900 dark:text-slate-100 truncate">{r.title}</p>
+                  <div className="mt-2 flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+                    <span className="font-money font-semibold text-sky-700 dark:text-sky-300">
                       {formatMoney(r.amountPerStudent)}/คน
                     </span>
                     <span className="font-money">
@@ -513,10 +529,10 @@ export function FundTab({
       {activeRound && progress && (
         <div className="rounded-2xl glass-card overflow-hidden">
           {/* Round Summary Bar */}
-          <div className="p-4 sm:p-5 border-b border-sky-100/80 bg-gradient-to-r from-sky-50/45 via-white/60 to-pink-50/45 space-y-4">
+          <div className="p-4 sm:p-5 border-b border-sky-100/80 dark:border-slate-800 bg-gradient-to-r from-sky-50/45 via-white/60 to-pink-50/45 dark:from-slate-800/60 dark:via-slate-900/70 dark:to-slate-800/60 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                   <span>{activeRound.category}</span>
                   <span aria-hidden="true">·</span>
                   <span>ครบกำหนด {formatThaiBuddhistDate(activeRound.dueDate)}</span>
@@ -524,23 +540,23 @@ export function FundTab({
                   <span
                     className={
                       activeRound.status === 'closed'
-                        ? 'text-emerald-700 font-semibold'
-                        : 'text-sky-700 font-semibold'
+                        ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                        : 'text-sky-700 dark:text-sky-300 font-semibold'
                     }
                   >
                     {activeRound.status === 'closed' ? 'ปิดรอบแล้ว' : 'เปิดรับชำระเงิน'}
                   </span>
                 </div>
-                <h3 className="text-lg sm:text-xl font-bold text-slate-900">{activeRound.title}</h3>
+                <h3 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">{activeRound.title}</h3>
                 {activeRound.description && (
-                  <p className="text-sm text-slate-600">{activeRound.description}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{activeRound.description}</p>
                 )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <div className="text-right mr-2">
-                  <span className="block text-xs text-slate-500">ยอดเก็บต่อคน</span>
-                  <span className="text-lg font-bold font-money text-sky-700">
+                  <span className="block text-xs text-slate-500 dark:text-slate-400">ยอดเก็บต่อคน</span>
+                  <span className="text-lg font-bold font-money text-sky-700 dark:text-sky-300">
                     {formatMoney(activeRound.amountPerStudent)}
                   </span>
                 </div>
@@ -550,7 +566,7 @@ export function FundTab({
                     <button
                       type="button"
                       onClick={() => handleToggleRoundStatus(activeRound)}
-                      className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       {activeRound.status === 'open' ? (
                         <>
@@ -566,7 +582,7 @@ export function FundTab({
                       type="button"
                       onClick={() => openEditRound(activeRound)}
                       aria-label={`แก้ไขรอบ ${activeRound.title}`}
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-sky-50 hover:text-sky-700 cursor-pointer"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-sky-50 dark:hover:bg-slate-800 hover:text-sky-700 dark:hover:text-sky-300 cursor-pointer"
                     >
                       <Pencil className="w-4 h-4" />
                     </button>
@@ -574,7 +590,7 @@ export function FundTab({
                       type="button"
                       onClick={() => setDeletingRound(activeRound)}
                       aria-label={`ลบรอบ ${activeRound.title}`}
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -585,17 +601,17 @@ export function FundTab({
 
             {/* Progress Bar */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs text-slate-600">
+              <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
                 <span>
                   เก็บครบแล้ว{' '}
-                  <strong className="font-money text-emerald-700">{progress.paidCount}</strong> /{' '}
-                  <strong className="font-money">{progress.totalStudents}</strong> คน · รอตรวจ{' '}
-                  <strong className="font-money text-amber-700">{progress.pendingCount}</strong> ·
-                  ยังไม่จ่าย <strong className="font-money text-rose-600">{progress.unpaidCount}</strong>
+                  <strong className="font-money text-emerald-700 dark:text-emerald-400">{progress.paidCount}</strong> /{' '}
+                  <strong className="font-money text-slate-900 dark:text-slate-100">{progress.totalStudents}</strong> คน · รอตรวจ{' '}
+                  <strong className="font-money text-amber-700 dark:text-amber-300">{progress.pendingCount}</strong> ·
+                  ยังไม่จ่าย <strong className="font-money text-rose-600 dark:text-rose-400">{progress.unpaidCount}</strong>
                 </span>
-                <span className="font-money font-bold text-sky-700">{progress.percentage}%</span>
+                <span className="font-money font-bold text-sky-700 dark:text-sky-300">{progress.percentage}%</span>
               </div>
-              <div className="h-3 w-full rounded-full bg-gradient-to-r from-sky-100/80 to-pink-100/80 overflow-hidden p-0.5">
+              <div className="h-3 w-full rounded-full bg-gradient-to-r from-sky-100/80 to-pink-100/80 dark:from-slate-800 dark:to-slate-800 overflow-hidden p-0.5">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-sky-500 via-sky-400 to-pink-500 transition-all duration-300"
                   style={{ width: `${progress.percentage}%` }}
@@ -605,7 +621,7 @@ export function FundTab({
 
             {/* Filter & Search Toolbar */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-1">
-              <div className="flex items-center gap-1 p-1 bg-sky-50/90 border border-sky-100 rounded-xl overflow-x-auto">
+              <div className="flex items-center gap-1 p-1 bg-sky-50/90 dark:bg-slate-800/90 border border-sky-100 dark:border-slate-700 rounded-xl overflow-x-auto">
                 {[
                   { id: 'all', label: `ทั้งหมด (${progress.totalStudents})` },
                   { id: 'paid', label: `จ่ายแล้ว (${progress.paidCount})` },
@@ -618,8 +634,8 @@ export function FundTab({
                     onClick={() => setStatusFilter(f.id as typeof statusFilter)}
                     className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                       statusFilter === f.id
-                        ? 'bg-white text-sky-800 shadow-xs ring-1 ring-pink-200/60 font-semibold'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white dark:bg-slate-700 text-sky-800 dark:text-sky-100 shadow-xs ring-1 ring-pink-200/60 dark:ring-sky-400/35 font-semibold'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     {f.label}
@@ -628,14 +644,14 @@ export function FundTab({
               </div>
 
               <div className="relative sm:w-64">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="ค้นหาเลขที่ หรือชื่อนักเรียน..."
                   aria-label="ค้นหานักเรียนในรอบเก็บเงิน"
-                  className="w-full min-h-[42px] pl-9 pr-3 rounded-xl border border-slate-200 focus:border-sky-500 focus:ring-2 focus:ring-sky-200 outline-none text-sm"
+                  className="w-full min-h-[42px] pl-9 pr-3 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-200 dark:focus:ring-sky-500/30 outline-none text-sm"
                 />
               </div>
             </div>
@@ -643,15 +659,15 @@ export function FundTab({
 
           {/* Student List */}
           {students.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
+            <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
               ยังไม่มีรายชื่อนักเรียนในระบบ กรุณาเพิ่มนักเรียนในแท็บ "รายชื่อนักเรียน"
             </div>
           ) : filteredStudents.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
+            <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
               ไม่พบนักเรียนตามตัวกรองที่เลือก
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/90">
               {filteredStudents.map((student) => {
                 const payment = progress.paymentByStudent.get(student.id);
                 const status = payment?.status;
@@ -659,44 +675,44 @@ export function FundTab({
                 return (
                   <div
                     key={student.id}
-                    className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-sky-50/30 transition-colors"
+                    className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-sky-50/30 dark:hover:bg-slate-800/50 transition-colors"
                   >
                     <div className="flex items-start sm:items-center gap-3 min-w-0">
-                      <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-100 to-pink-100/80 text-sky-800 font-money font-bold text-sm flex items-center justify-center shrink-0 ring-1 ring-white">
+                      <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-100 to-pink-100/80 dark:from-sky-500/20 dark:to-pink-500/20 text-sky-800 dark:text-sky-200 font-money font-bold text-sm flex items-center justify-center shrink-0 ring-1 ring-white dark:ring-sky-400/25">
                         {String(student.number).padStart(2, '0')}
                       </span>
                       <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-900 truncate">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                           {getStudentShortName(student)}
                           {student.nickname && (
-                            <span className="text-slate-500 font-normal"> ({student.nickname})</span>
+                            <span className="text-slate-500 dark:text-slate-400 font-normal"> ({student.nickname})</span>
                           )}
                         </p>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs mt-0.5">
                           {status === 'approved' && (
-                            <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
                               <CheckCircle2 className="w-3.5 h-3.5" />
                               จ่ายแล้ว
                             </span>
                           )}
                           {status === 'pending' && (
-                            <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
+                            <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 font-medium">
                               <Clock className="w-3.5 h-3.5" />
                               รอตรวจสอบ
                             </span>
                           )}
                           {(!status || status === 'rejected') && (
-                            <span className="inline-flex items-center gap-1 text-rose-600 font-medium">
+                            <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-medium">
                               <XCircle className="w-3.5 h-3.5" />
                               {status === 'rejected' ? 'สลิปถูกปฏิเสธ (ยังไม่จ่าย)' : 'ยังไม่จ่าย'}
                             </span>
                           )}
                           {payment && (
                             <>
-                              <span className="text-slate-300" aria-hidden="true">
+                              <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
                                 ·
                               </span>
-                              <span className="text-slate-500">
+                              <span className="text-slate-500 dark:text-slate-400">
                                 {payment.paymentMethod === 'promptpay' ? 'พร้อมเพย์' : 'เงินสด'}
                                 {payment.payerAccountName ? ` · ${payment.payerAccountName}` : ''}
                               </span>
@@ -704,7 +720,7 @@ export function FundTab({
                           )}
                         </div>
                         {status === 'rejected' && payment?.rejectReason && (
-                          <p className="text-xs text-rose-600 mt-0.5">เหตุผล: {payment.rejectReason}</p>
+                          <p className="text-xs text-rose-600 dark:text-rose-400 mt-0.5">เหตุผล: {payment.rejectReason}</p>
                         )}
                       </div>
                     </div>
@@ -716,14 +732,16 @@ export function FundTab({
                           onClick={() =>
                             onViewProof(
                               `หลักฐานการโอน — ${getStudentShortName(student)}`,
-                              payment.slipDataUrl || undefined,
+                              payment.slipDataUrl === LAZY_SLIP_MARKER
+                                ? `lazy:payment:${payment.id}`
+                                : payment.slipDataUrl || undefined,
                               payment.driveFileUrl || undefined,
                               `${activeRound.title} · ${formatMoney(payment.amount)} · ${
                                 payment.payerAccountType === 'parent' ? 'บัญชีผู้ปกครอง' : 'บัญชีตัวเอง'
                               }`,
                             )
                           }
-                          className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                          className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           ดูสลิป
@@ -748,7 +766,7 @@ export function FundTab({
                               setRejectingPayment({ payment, student });
                               setRejectReason('');
                             }}
-                            className="min-h-[40px] px-3 py-1.5 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                           >
                             <XCircle className="w-3.5 h-3.5" />
                             ปฏิเสธ
@@ -784,7 +802,7 @@ export function FundTab({
       >
         <form onSubmit={handleSaveRound} className="space-y-4">
           <div>
-            <label htmlFor="round-title" className="block text-sm font-medium text-slate-700 mb-1">
+            <label htmlFor="round-title" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
               ชื่อรอบเก็บเงิน
             </label>
             <input
@@ -795,13 +813,13 @@ export function FundTab({
               value={roundForm.title}
               onChange={(e) => setRoundForm((f) => ({ ...f, title: e.target.value }))}
               placeholder="เช่น ค่ากองกลางเดือน ม.ค. 2570"
-              className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 focus:border-sky-500 focus:ring-2 focus:ring-sky-200 outline-none text-sm"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-200 dark:focus:ring-sky-500/30 outline-none text-sm"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="round-amount" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="round-amount" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 จำนวนเงินต่อคน (บาท)
               </label>
               <input
@@ -812,12 +830,12 @@ export function FundTab({
                 required
                 value={roundForm.amountPerStudent}
                 onChange={(e) => setRoundForm((f) => ({ ...f, amountPerStudent: e.target.value }))}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 focus:border-sky-500 focus:ring-2 focus:ring-sky-200 outline-none text-sm font-money"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:border-sky-500 focus:ring-2 focus:ring-sky-200 dark:focus:ring-sky-500/30 outline-none text-sm font-money"
               />
             </div>
 
             <div>
-              <label htmlFor="round-due-date" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="round-due-date" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 วันครบกำหนด
               </label>
               <input
@@ -826,20 +844,20 @@ export function FundTab({
                 required
                 value={roundForm.dueDate}
                 onChange={(e) => setRoundForm((f) => ({ ...f, dueDate: e.target.value }))}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 focus:border-sky-500 focus:ring-2 focus:ring-sky-200 outline-none text-sm font-money"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:border-sky-500 focus:ring-2 focus:ring-sky-200 dark:focus:ring-sky-500/30 outline-none text-sm font-money"
               />
             </div>
           </div>
 
           <div>
-            <label htmlFor="round-category" className="block text-sm font-medium text-slate-700 mb-1">
+            <label htmlFor="round-category" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
               หมวดหมู่
             </label>
             <select
               id="round-category"
               value={roundForm.category}
               onChange={(e) => setRoundForm((f) => ({ ...f, category: e.target.value }))}
-              className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 focus:border-sky-500 focus:ring-2 focus:ring-sky-200 outline-none text-sm bg-white"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:border-sky-500 focus:ring-2 focus:ring-sky-200 dark:focus:ring-sky-500/30 outline-none text-sm"
             >
               {ROUND_CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
@@ -850,7 +868,7 @@ export function FundTab({
           </div>
 
           <div>
-            <label htmlFor="round-desc" className="block text-sm font-medium text-slate-700 mb-1">
+            <label htmlFor="round-desc" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
               รายละเอียดเพิ่มเติม
             </label>
             <textarea
@@ -860,7 +878,7 @@ export function FundTab({
               value={roundForm.description}
               onChange={(e) => setRoundForm((f) => ({ ...f, description: e.target.value }))}
               placeholder="ระบุวัตถุประสงค์ในการเก็บเงินรอบนี้..."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-sky-500 focus:ring-2 focus:ring-sky-200 outline-none text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-sky-500 focus:ring-2 focus:ring-sky-200 dark:focus:ring-sky-500/30 outline-none text-sm"
             />
           </div>
 
@@ -868,7 +886,7 @@ export function FundTab({
             <button
               type="button"
               onClick={() => setRoundModalOpen(false)}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50 cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
             >
               ยกเลิก
             </button>
@@ -912,7 +930,7 @@ export function FundTab({
       >
         <form onSubmit={handleConfirmReject} className="space-y-4">
           <div>
-            <label htmlFor="reject-reason-input" className="block text-sm font-medium text-slate-700 mb-1">
+            <label htmlFor="reject-reason-input" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
               ระบุเหตุผลที่ปฏิเสธ (นักเรียนจะเห็นข้อความนี้)
             </label>
             <textarea
@@ -922,14 +940,14 @@ export function FundTab({
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
               placeholder="เช่น ยอดโอนไม่ตรง หรือสลิปไม่ชัดเจน"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-rose-400 focus:ring-2 focus:ring-rose-100 outline-none text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-rose-400 focus:ring-2 focus:ring-rose-100 dark:focus:ring-rose-500/30 outline-none text-sm"
             />
           </div>
           <div className="flex items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={() => setRejectingPayment(null)}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50 cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
             >
               ยกเลิก
             </button>

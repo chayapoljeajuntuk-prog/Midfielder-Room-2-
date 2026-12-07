@@ -271,6 +271,81 @@ service cloud.firestore {
       allow delete: if isValidId(recordId);
     }
 
+    function isValidMapList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || arr[0] is map);
+    }
+
+    function isValidArchivedSummary(summary) {
+      return summary is map
+        && summary.keys().hasAll([
+          'archivedRoundCount', 'archivedPaymentCount',
+          'archivedCollectedFundIncome', 'archivedUnpaidFundAmount'
+        ])
+        && summary.keys().hasOnly([
+          'archivedRoundCount', 'archivedPaymentCount',
+          'archivedCollectedFundIncome', 'archivedUnpaidFundAmount'
+        ])
+        && isNumInRange(summary.archivedRoundCount, 0, 500)
+        && isNumInRange(summary.archivedPaymentCount, 0, 2000)
+        && isNumInRange(summary.archivedCollectedFundIncome, 0, 100000000)
+        && isNumInRange(summary.archivedUnpaidFundAmount, 0, 100000000);
+    }
+
+    function isValidClassroomSnapshot(data) {
+      return data.keys().hasAll([
+          'version', 'updatedAt', 'settings', 'students',
+          'fundRounds', 'payments', 'dutyRecords', 'expenses'
+        ])
+        && data.keys().hasOnly([
+          'version', 'updatedAt', 'archiveUpdatedAt', 'archivedSummary',
+          'settings', 'students', 'fundRounds', 'payments', 'dutyRecords', 'expenses'
+        ])
+        && data.version is int && data.version >= 1 && data.version <= 10
+        && isStr(data.updatedAt, 0, 40)
+        && (!('archiveUpdatedAt' in data) || isStr(data.archiveUpdatedAt, 0, 40))
+        && (!('archivedSummary' in data) || isValidArchivedSummary(data.archivedSummary))
+        && data.settings is map && isValidSettings(data.settings)
+        && isValidMapList(data.students, 200)
+        && isValidMapList(data.fundRounds, 100)
+        && isValidMapList(data.payments, 500)
+        && isValidMapList(data.dutyRecords, 500)
+        && isValidMapList(data.expenses, 300);
+    }
+
+    function isValidClassroomArchive(data) {
+      return data.keys().hasAll(['version', 'updatedAt', 'payments'])
+        && data.keys().hasOnly(['version', 'updatedAt', 'payments'])
+        && data.version is int && data.version >= 1 && data.version <= 10
+        && isStr(data.updatedAt, 0, 40)
+        && isValidMapList(data.payments, 1000);
+    }
+
+    // Compact Active Real-Time Snapshot & On-Demand Closed-Round Archive (Quota-Optimized)
+    match /public_cache/{cacheId} {
+      allow get: if cacheId == 'classroom_snapshot' || cacheId == 'classroom_archive';
+      allow create: if (cacheId == 'classroom_snapshot' && isValidClassroomSnapshot(incoming()))
+        || (cacheId == 'classroom_archive' && isValidClassroomArchive(incoming()));
+      allow update: if (
+          cacheId == 'classroom_snapshot'
+          && isValidClassroomSnapshot(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'version', 'updatedAt', 'archiveUpdatedAt', 'archivedSummary',
+            'settings', 'students', 'fundRounds', 'payments', 'dutyRecords', 'expenses'
+          ])
+        )
+        || (
+          cacheId == 'classroom_archive'
+          && isValidClassroomArchive(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'version', 'updatedAt', 'payments'
+          ])
+        );
+      allow delete: if (cacheId == 'classroom_snapshot' || cacheId == 'classroom_archive')
+        && isBootstrappedAdmin();
+    }
+
     // Classroom Expenses (Permanent receipt evidence)
     match /expenses/{expenseId} {
       allow get: if isValidId(expenseId);

@@ -11,6 +11,7 @@ import {
   MonthlyChartPoint,
   Student,
 } from '../types/models';
+import { ArchivedSnapshotSummary, LAZY_SLIP_MARKER } from './snapshotCache';
 
 const THAI_MONTHS_SHORT = [
   'ม.ค.',
@@ -147,12 +148,16 @@ export function computeKpiSummary(
   payments: FundPayment[],
   dutyRecords: DutyRecord[],
   expenses: Expense[],
+  archivedSummary?: ArchivedSnapshotSummary | null,
 ): KpiSummary {
   const openingBalance = Number(settings.openingBalance) || 0;
 
-  const collectedFundIncome = payments
+  const activeFundIncome = payments
     .filter((p) => p.status === 'approved')
     .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+
+  const collectedFundIncome =
+    activeFundIncome + (archivedSummary ? Number(archivedSummary.archivedCollectedFundIncome) || 0 : 0);
 
   const collectedFineIncome = dutyRecords
     .filter((d) => d.status === 'missed' && d.fineStatus === 'paid')
@@ -167,8 +172,13 @@ export function computeKpiSummary(
 
   // Outstanding fund fees across all rounds for current students
   const studentIds = new Set(students.map((s) => s.id));
-  let unpaidFundAmount = 0;
+  let unpaidFundAmount = archivedSummary
+    ? Number(archivedSummary.archivedUnpaidFundAmount) || 0
+    : 0;
   for (const round of rounds) {
+    if (archivedSummary && round.status === 'closed') {
+      continue;
+    }
     const approvedForRound = new Set(
       payments
         .filter((p) => p.roundId === round.id && p.status === 'approved')
@@ -250,7 +260,8 @@ export function buildLedgerEntries(
       expense: 0,
       roundId: p.roundId,
       category: round?.category || 'ค่ากองกลาง',
-      proofImageUrl: p.slipDataUrl || undefined,
+      proofImageUrl:
+        p.slipDataUrl === LAZY_SLIP_MARKER ? `lazy:payment:${p.id}` : p.slipDataUrl || undefined,
       driveFileUrl: p.driveFileUrl || undefined,
       proofLabel: p.driveFileName || 'สลิปค่ากองกลาง',
     });
@@ -275,7 +286,8 @@ export function buildLedgerEntries(
       income: Number(d.fineAmount) || 0,
       expense: 0,
       category: 'ค่าปรับเวร',
-      proofImageUrl: d.slipDataUrl || undefined,
+      proofImageUrl:
+        d.slipDataUrl === LAZY_SLIP_MARKER ? `lazy:duty:${d.id}` : d.slipDataUrl || undefined,
       driveFileUrl: d.driveFileUrl || undefined,
       proofLabel: d.driveFileName || 'สลิปค่าปรับเวร',
     });
@@ -294,7 +306,8 @@ export function buildLedgerEntries(
       income: 0,
       expense: Number(e.amount) || 0,
       category: e.category || 'รายจ่ายห้อง',
-      proofImageUrl: e.receiptDataUrl || undefined,
+      proofImageUrl:
+        e.receiptDataUrl === LAZY_SLIP_MARKER ? `lazy:expense:${e.id}` : e.receiptDataUrl || undefined,
       driveFileUrl: e.driveFileUrl || undefined,
       proofLabel: `ใบเสร็จ: ${e.title}`,
     });

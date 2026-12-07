@@ -229,6 +229,7 @@ export function NeonWaterClickEffect() {
     const handlePointerDown = (e: PointerEvent) => {
       if (prefersReducedMotion.matches) return;
       if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
 
       const interactive = isInteractiveElement(e.target);
       spawnNeonWaterSplash(state, e.clientX, e.clientY, interactive);

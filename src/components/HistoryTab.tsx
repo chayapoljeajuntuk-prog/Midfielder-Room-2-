@@ -48,6 +48,7 @@ interface HistoryTabProps {
   rounds?: FundRound[];
   payments?: FundPayment[];
   isTreasurer?: boolean;
+  isDark?: boolean;
   onNotify?: (type: 'success' | 'error' | 'info', text: string) => void;
   onViewProof: (title: string, imageUrl?: string, driveUrl?: string, subtitle?: string) => void;
 }
@@ -66,9 +67,9 @@ function getFolderTheme(kind: LedgerFolder['kind'], isCompletedRound?: boolean) 
     return {
       iconBg: 'bg-gradient-to-br from-emerald-400 to-sky-500 text-white shadow-emerald-500/20',
       cardHover:
-        'hover:border-emerald-300/90 hover:shadow-[0_12px_28px_-14px_rgba(16,185,129,0.28)]',
-      surface: 'bg-white/92 border-emerald-100/90',
-      tabAccent: 'bg-gradient-to-r from-emerald-100 to-sky-100 border-emerald-200/70',
+        'hover:border-emerald-300/90 dark:hover:border-emerald-500/60 hover:shadow-[0_12px_28px_-14px_rgba(16,185,129,0.28)]',
+      surface: 'bg-white/92 dark:bg-slate-800/80 border-emerald-100/90 dark:border-emerald-800/60',
+      tabAccent: 'bg-gradient-to-r from-emerald-100 to-sky-100 dark:from-emerald-900/80 dark:to-sky-900/80 border-emerald-200/70 dark:border-emerald-700/60',
     };
   }
   switch (kind) {
@@ -76,42 +77,42 @@ function getFolderTheme(kind: LedgerFolder['kind'], isCompletedRound?: boolean) 
       return {
         iconBg: 'bg-gradient-to-br from-sky-400 to-sky-600 text-white shadow-sky-500/20',
         cardHover:
-          'hover:border-sky-300/90 hover:shadow-[0_12px_28px_-14px_rgba(14,165,233,0.3)]',
-        surface: 'bg-white/90 border-sky-100/90',
-        tabAccent: 'bg-sky-100/90 border-sky-200/70',
+          'hover:border-sky-300/90 dark:hover:border-sky-500/60 hover:shadow-[0_12px_28px_-14px_rgba(14,165,233,0.3)]',
+        surface: 'bg-white/90 dark:bg-slate-800/80 border-sky-100/90 dark:border-sky-800/60',
+        tabAccent: 'bg-sky-100/90 dark:bg-sky-900/80 border-sky-200/70 dark:border-sky-700/60',
       };
     case 'fine':
       return {
         iconBg: 'bg-gradient-to-br from-rose-400 to-pink-500 text-white shadow-rose-500/20',
         cardHover:
-          'hover:border-rose-300/90 hover:shadow-[0_12px_28px_-14px_rgba(244,63,94,0.26)]',
-        surface: 'bg-white/90 border-rose-100/90',
-        tabAccent: 'bg-rose-100/90 border-rose-200/70',
+          'hover:border-rose-300/90 dark:hover:border-rose-500/60 hover:shadow-[0_12px_28px_-14px_rgba(244,63,94,0.26)]',
+        surface: 'bg-white/90 dark:bg-slate-800/80 border-rose-100/90 dark:border-rose-800/60',
+        tabAccent: 'bg-rose-100/90 dark:bg-rose-900/80 border-rose-200/70 dark:border-rose-700/60',
       };
     case 'expense':
       return {
         iconBg: 'bg-gradient-to-br from-pink-400 to-pink-600 text-white shadow-pink-500/20',
         cardHover:
-          'hover:border-pink-300/90 hover:shadow-[0_12px_28px_-14px_rgba(236,72,153,0.28)]',
-        surface: 'bg-white/90 border-pink-100/90',
-        tabAccent: 'bg-pink-100/90 border-pink-200/70',
+          'hover:border-pink-300/90 dark:hover:border-pink-500/60 hover:shadow-[0_12px_28px_-14px_rgba(236,72,153,0.28)]',
+        surface: 'bg-white/90 dark:bg-slate-800/80 border-pink-100/90 dark:border-pink-800/60',
+        tabAccent: 'bg-pink-100/90 dark:bg-pink-900/80 border-pink-200/70 dark:border-pink-700/60',
       };
     case 'month':
       return {
         iconBg: 'bg-gradient-to-br from-sky-500 to-pink-500 text-white shadow-sky-500/20',
         cardHover:
-          'hover:border-pink-200/90 hover:shadow-[0_12px_28px_-14px_rgba(14,165,233,0.28)]',
-        surface: 'bg-white/90 border-sky-100/90',
-        tabAccent: 'bg-gradient-to-r from-sky-100 to-pink-100 border-sky-200/60',
+          'hover:border-pink-200/90 dark:hover:border-pink-500/50 hover:shadow-[0_12px_28px_-14px_rgba(14,165,233,0.28)]',
+        surface: 'bg-white/90 dark:bg-slate-800/80 border-sky-100/90 dark:border-slate-700/80',
+        tabAccent: 'bg-gradient-to-r from-sky-100 to-pink-100 dark:from-sky-900/80 dark:to-pink-900/80 border-sky-200/60 dark:border-slate-600/80',
       };
     case 'opening':
     default:
       return {
         iconBg: 'bg-gradient-to-br from-cyan-500 to-sky-600 text-white shadow-cyan-500/20',
         cardHover:
-          'hover:border-cyan-300/90 hover:shadow-[0_12px_28px_-14px_rgba(6,182,212,0.26)]',
-        surface: 'bg-white/90 border-cyan-100/90',
-        tabAccent: 'bg-cyan-100/80 border-cyan-200/70',
+          'hover:border-cyan-300/90 dark:hover:border-cyan-500/60 hover:shadow-[0_12px_28px_-14px_rgba(6,182,212,0.26)]',
+        surface: 'bg-white/90 dark:bg-slate-800/80 border-cyan-100/90 dark:border-cyan-800/60',
+        tabAccent: 'bg-cyan-100/80 dark:bg-cyan-900/80 border-cyan-200/70 dark:border-cyan-700/60',
       };
   }
 }
@@ -123,6 +124,7 @@ export function HistoryTab({
   rounds = [],
   payments = [],
   isTreasurer = false,
+  isDark = false,
   onNotify,
   onViewProof,
 }: HistoryTabProps) {
@@ -274,7 +276,7 @@ export function HistoryTab({
     <div className="overflow-x-auto">
       <table className="w-full text-left border-collapse min-w-[680px]">
         <thead>
-          <tr className="bg-gradient-to-r from-sky-50/85 via-white to-pink-50/75 border-b border-sky-100 text-xs font-semibold text-slate-600">
+          <tr className="bg-gradient-to-r from-sky-50/85 via-white to-pink-50/75 dark:from-slate-800/90 dark:via-slate-900 dark:to-slate-800/90 border-b border-sky-100 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
             <th className="py-3 px-4">วันที่</th>
             <th className="py-3 px-4">รายการ</th>
             <th className="py-3 px-4 text-right">รายรับ</th>
@@ -283,27 +285,29 @@ export function HistoryTab({
             <th className="py-3 px-4 text-center">หลักฐาน</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-100 text-sm">
+        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/90 text-sm">
           {rows.map((row) => (
-            <tr key={row.id} className="hover:bg-sky-50/25 transition-colors">
-              <td className="py-3.5 px-4 font-money text-xs text-slate-600 whitespace-nowrap">
+            <tr key={row.id} className="hover:bg-sky-50/25 dark:hover:bg-slate-800/50 transition-colors">
+              <td className="py-3.5 px-4 font-money text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
                 {formatThaiBuddhistDate(row.date)}
               </td>
               <td className="py-3.5 px-4">
-                <p className="font-semibold text-slate-900">{row.title}</p>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="font-semibold text-slate-900 dark:text-slate-100">{row.title}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   {row.typeLabel} · {row.subtitle}
                 </p>
               </td>
-              <td className="py-3.5 px-4 text-right font-money font-semibold text-emerald-700 whitespace-nowrap">
+              <td className="py-3.5 px-4 text-right font-money font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
                 {row.income > 0 ? formatMoney(row.income, true) : '—'}
               </td>
-              <td className="py-3.5 px-4 text-right font-money font-semibold text-pink-600 whitespace-nowrap">
+              <td className="py-3.5 px-4 text-right font-money font-semibold text-pink-600 dark:text-pink-400 whitespace-nowrap">
                 {row.expense > 0 ? `-${formatMoney(row.expense)}` : '—'}
               </td>
               <td
                 className={`py-3.5 px-4 text-right font-money font-bold whitespace-nowrap ${
-                  row.runningBalance < 0 ? 'text-rose-700' : 'text-slate-900'
+                  row.runningBalance < 0
+                    ? 'text-rose-700 dark:text-rose-400'
+                    : 'text-slate-900 dark:text-slate-100'
                 }`}
               >
                 {formatMoney(row.runningBalance)}
@@ -320,13 +324,13 @@ export function HistoryTab({
                         `${formatThaiBuddhistDate(row.date)} · ${row.subtitle}`,
                       )
                     }
-                    className="min-h-[36px] px-3 py-1 rounded-lg border border-sky-200 text-sky-700 hover:bg-sky-50 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[36px] px-3 py-1 rounded-lg border border-sky-200 dark:border-sky-700/70 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-500/15 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Eye className="w-3.5 h-3.5" />
                     ดูหลักฐาน
                   </button>
                 ) : (
-                  <span className="text-xs text-slate-400">—</span>
+                  <span className="text-xs text-slate-400 dark:text-slate-500">—</span>
                 )}
               </td>
             </tr>
@@ -342,17 +346,17 @@ export function HistoryTab({
       <section className="rounded-2xl glass-card p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
               กราฟสรุปรายรับ–รายจ่ายรายเดือน
             </h2>
-            <p className="text-xs sm:text-sm text-slate-500">
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
               เปรียบเทียบยอดรายรับจริง (ค่ากองกลาง + ค่าปรับเวร) กับรายจ่ายห้องในแต่ละเดือน
             </p>
           </div>
         </div>
 
         {monthlyChart.length === 0 ? (
-          <div className="h-56 rounded-2xl bg-sky-50/40 border border-dashed border-sky-200 flex flex-col items-center justify-center text-slate-500 text-sm">
+          <div className="h-56 rounded-2xl bg-sky-50/40 dark:bg-slate-800/60 border border-dashed border-sky-200 dark:border-slate-700 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400 text-sm">
             ยังไม่มีรายการธุรกรรมรายเดือนสำหรับแสดงกราฟ
           </div>
         ) : (
@@ -369,15 +373,19 @@ export function HistoryTab({
                     <stop offset="100%" stopColor="#db2777" />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke={isDark ? '#334155' : '#e2e8f0'}
+                  vertical={false}
+                />
                 <XAxis
                   dataKey="label"
-                  tick={{ fill: '#475569', fontSize: 12 }}
-                  axisLine={{ stroke: '#cbd5e1' }}
+                  tick={{ fill: isDark ? '#cbd5e1' : '#475569', fontSize: 12 }}
+                  axisLine={{ stroke: isDark ? '#475569' : '#cbd5e1' }}
                   tickLine={false}
                 />
                 <YAxis
-                  tick={{ fill: '#64748b', fontSize: 12 }}
+                  tick={{ fill: isDark ? '#94a3b8' : '#64748b', fontSize: 12 }}
                   axisLine={false}
                   tickLine={false}
                   tickFormatter={(v) => `฿${Number(v).toLocaleString('th-TH')}`}
@@ -389,15 +397,25 @@ export function HistoryTab({
                   ]}
                   contentStyle={{
                     borderRadius: '14px',
-                    border: '1px solid #bae6fd',
-                    boxShadow: '0 10px 26px rgba(14, 165, 233, 0.14)',
+                    backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                    color: isDark ? '#f1f5f9' : '#0f172a',
+                    border: isDark ? '1px solid #334155' : '1px solid #bae6fd',
+                    boxShadow: isDark
+                      ? '0 12px 28px rgba(2, 6, 23, 0.65)'
+                      : '0 10px 26px rgba(14, 165, 233, 0.14)',
                     fontFamily: 'JetBrains Mono, IBM Plex Sans Thai, sans-serif',
                     fontSize: '13px',
                   }}
+                  labelStyle={{ color: isDark ? '#e2e8f0' : '#0f172a', fontWeight: 600 }}
+                  cursor={{ fill: isDark ? 'rgba(56, 189, 248, 0.08)' : 'rgba(14, 165, 233, 0.08)' }}
                 />
                 <Legend
                   formatter={(val) => (val === 'income' ? 'รายรับรวม' : 'รายจ่ายรวม')}
-                  wrapperStyle={{ fontSize: '13px', paddingTop: '8px' }}
+                  wrapperStyle={{
+                    fontSize: '13px',
+                    paddingTop: '8px',
+                    color: isDark ? '#cbd5e1' : '#334155',
+                  }}
                 />
                 <Bar
                   dataKey="income"
@@ -424,15 +442,15 @@ export function HistoryTab({
       {/* Folder-Organized Payment & Ledger Explorer */}
       <section className="rounded-2xl glass-card overflow-hidden">
         {/* Section Header + Mode Switcher + Search */}
-        <div className="p-4 sm:p-5 border-b border-sky-100/80 bg-gradient-to-r from-sky-50/45 via-white/70 to-pink-50/45 space-y-3.5">
+        <div className="p-4 sm:p-5 border-b border-sky-100/80 dark:border-slate-800 bg-gradient-to-r from-sky-50/45 via-white/70 to-pink-50/45 dark:from-slate-800/60 dark:via-slate-900/70 dark:to-slate-800/60 space-y-3.5">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
-              <h2 className="text-base sm:text-lg font-bold text-slate-900">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
                 {viewMode === 'table'
                   ? 'ตารางเดินบัญชีรวมทุกธุรกรรม'
                   : 'โฟลเดอร์ประวัติการเก็บเงินและบัญชี'}
               </h2>
-              <p className="text-xs sm:text-sm text-slate-500">
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
                 {viewMode === 'round'
                   ? 'รวมรอบเก็บเงินที่ครบแล้ว พร้อมโฟลเดอร์แยกตามรอบ ค่าปรับเวร และรายจ่าย กดเปิดเพื่อดูสลิป'
                   : viewMode === 'month'
@@ -445,7 +463,7 @@ export function HistoryTab({
             <div
               role="group"
               aria-label="รูปแบบการจัดเรียงประวัติการเงิน"
-              className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-sky-50/90 border border-sky-100 rounded-xl w-full sm:w-auto"
+              className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-sky-50/90 dark:bg-slate-800/90 border border-sky-100 dark:border-slate-700 rounded-xl w-full sm:w-auto"
             >
               <button
                 type="button"
@@ -453,11 +471,11 @@ export function HistoryTab({
                 aria-pressed={viewMode === 'round'}
                 className={`min-h-[38px] px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-medium inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   viewMode === 'round'
-                    ? 'bg-white text-sky-800 shadow-xs ring-1 ring-pink-200/70 font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-700 text-sky-800 dark:text-sky-100 shadow-xs ring-1 ring-pink-200/70 dark:ring-sky-400/35 font-semibold'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                <Folder className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                <Folder className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
                 <span className="sm:hidden">รอบและหมวด</span>
                 <span className="hidden sm:inline">ตามรอบและหมวด</span>
               </button>
@@ -467,11 +485,11 @@ export function HistoryTab({
                 aria-pressed={viewMode === 'month'}
                 className={`min-h-[38px] px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-medium inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   viewMode === 'month'
-                    ? 'bg-white text-sky-800 shadow-xs ring-1 ring-pink-200/70 font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-700 text-sky-800 dark:text-sky-100 shadow-xs ring-1 ring-pink-200/70 dark:ring-sky-400/35 font-semibold'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                <Calendar className="w-3.5 h-3.5 text-pink-500 shrink-0" />
+                <Calendar className="w-3.5 h-3.5 text-pink-500 dark:text-pink-400 shrink-0" />
                 ตามเดือน
               </button>
               <button
@@ -480,11 +498,11 @@ export function HistoryTab({
                 aria-pressed={viewMode === 'table'}
                 className={`min-h-[38px] px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-medium inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   viewMode === 'table'
-                    ? 'bg-white text-sky-800 shadow-xs ring-1 ring-pink-200/70 font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-700 text-sky-800 dark:text-sky-100 shadow-xs ring-1 ring-pink-200/70 dark:ring-sky-400/35 font-semibold'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                <List className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                <List className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0" />
                 ตารางรวม
               </button>
             </div>
@@ -493,21 +511,21 @@ export function HistoryTab({
           {/* Search Bar + Optional Type Filter (Flat Table Mode) */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 text-sky-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-sky-500 dark:text-sky-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 aria-label="ค้นหาประวัติการเก็บเงิน"
                 placeholder="ค้นหาชื่อนักเรียน, รอบเก็บเงิน, รายจ่าย หรือวันที่..."
-                className="w-full min-h-[42px] pl-10 pr-9 py-2 rounded-xl bg-white/95 border border-sky-200/80 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-300/60 focus:border-sky-400"
+                className="w-full min-h-[42px] pl-10 pr-9 py-2 rounded-xl bg-white/95 dark:bg-slate-800/90 border border-sky-200/80 dark:border-slate-700 text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-300/60 dark:focus:ring-sky-500/30 focus:border-sky-400"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="ล้างคำค้นหา"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-400 hover:text-pink-600 hover:bg-pink-50 flex items-center justify-center cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-400 hover:text-pink-600 dark:hover:text-pink-400 hover:bg-pink-50 dark:hover:bg-slate-700 flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -515,7 +533,7 @@ export function HistoryTab({
             </div>
 
             {viewMode === 'table' ? (
-              <div className="flex items-center gap-1 p-1 bg-sky-50/90 border border-sky-100 rounded-xl overflow-x-auto">
+              <div className="flex items-center gap-1 p-1 bg-sky-50/90 dark:bg-slate-800/90 border border-sky-100 dark:border-slate-700 rounded-xl overflow-x-auto">
                 {[
                   { id: 'all', label: 'ทั้งหมด' },
                   { id: 'opening', label: 'ยกยอด' },
@@ -529,8 +547,8 @@ export function HistoryTab({
                     onClick={() => setTypeFilter(item.id as LedgerTypeFilter)}
                     className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                       typeFilter === item.id
-                        ? 'bg-white text-sky-800 shadow-xs ring-1 ring-pink-200/60 font-semibold'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white dark:bg-slate-700 text-sky-800 dark:text-sky-100 shadow-xs ring-1 ring-pink-200/60 dark:ring-sky-400/35 font-semibold'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     {item.label}
@@ -538,7 +556,7 @@ export function HistoryTab({
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-slate-500 font-medium whitespace-nowrap">
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium whitespace-nowrap">
                 {openFolderId
                   ? activeFolder
                     ? `กำลังเปิดโฟลเดอร์ · ${activeFolder.entries.length} รายการ`
@@ -552,16 +570,16 @@ export function HistoryTab({
         {/* Body Content */}
         {viewMode === 'table' ? (
           flatEntries.length === 0 ? (
-            <div className="p-10 text-center space-y-2 text-slate-500">
-              <FileSpreadsheet className="w-8 h-8 mx-auto text-sky-300" />
-              <p className="text-sm font-medium text-slate-700">
+            <div className="p-10 text-center space-y-2 text-slate-500 dark:text-slate-400">
+              <FileSpreadsheet className="w-8 h-8 mx-auto text-sky-300 dark:text-sky-500/70" />
+              <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
                 ไม่พบรายการเดินบัญชีที่ตรงกับเงื่อนไข
               </p>
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="mt-1 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-50 text-sky-700 hover:bg-sky-100 text-xs font-semibold cursor-pointer"
+                  className="mt-1 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-500/25 text-xs font-semibold cursor-pointer"
                 >
                   ล้างคำค้นหา
                 </button>
@@ -573,12 +591,12 @@ export function HistoryTab({
         ) : openFolderId ? (
           /* Opened Folder View with Breadcrumb & Ledger Table */
           <div>
-            <div className="px-4 sm:px-5 py-3.5 bg-gradient-to-r from-sky-50/70 via-white to-pink-50/60 border-b border-sky-100/80 flex flex-wrap items-center justify-between gap-3">
+            <div className="px-4 sm:px-5 py-3.5 bg-gradient-to-r from-sky-50/70 via-white to-pink-50/60 dark:from-slate-800/80 dark:via-slate-900 dark:to-slate-800/80 border-b border-sky-100/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                 <button
                   type="button"
                   onClick={() => setOpenFolderId(null)}
-                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white border border-sky-200/90 text-sky-800 hover:bg-sky-50 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer shrink-0"
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-sky-200/90 dark:border-slate-700 text-sky-800 dark:text-sky-200 hover:bg-sky-50 dark:hover:bg-slate-700 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer shrink-0"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   กลับหน้าโฟลเดอร์
@@ -588,13 +606,13 @@ export function HistoryTab({
                   <button
                     type="button"
                     onClick={() => setOpenFolderId(null)}
-                    className="text-slate-500 hover:text-sky-700 transition-colors cursor-pointer whitespace-nowrap"
+                    className="text-slate-500 dark:text-slate-400 hover:text-sky-700 dark:hover:text-sky-300 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     โฟลเดอร์ทั้งหมด
                   </button>
-                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                  <span className="inline-flex items-center gap-1.5 font-bold text-slate-900 truncate">
-                    <FolderOpen className="w-4 h-4 text-pink-500 shrink-0" />
+                  <ChevronRight className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" />
+                  <span className="inline-flex items-center gap-1.5 font-bold text-slate-900 dark:text-slate-100 truncate">
+                    <FolderOpen className="w-4 h-4 text-pink-500 dark:text-pink-400 shrink-0" />
                     <span className="truncate">
                       {activeFolder?.name || unfilteredActiveFolderName || 'โฟลเดอร์'}
                     </span>
@@ -608,26 +626,30 @@ export function HistoryTab({
                     {activeFolder.roundProgressLabel && (
                       <span
                         className={`font-sans font-semibold ${
-                          activeFolder.isCompletedRound ? 'text-emerald-700' : 'text-sky-700'
+                          activeFolder.isCompletedRound
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-sky-700 dark:text-sky-300'
                         }`}
                       >
                         {activeFolder.roundProgressLabel}
                       </span>
                     )}
                     {activeFolder.totalIncome > 0 && (
-                      <span className="text-emerald-700 font-semibold">
+                      <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
                         รายรับ {formatMoney(activeFolder.totalIncome, true)}
                       </span>
                     )}
                     {activeFolder.totalExpense > 0 && (
-                      <span className="text-pink-600 font-semibold">
+                      <span className="text-pink-600 dark:text-pink-400 font-semibold">
                         รายจ่าย -{formatMoney(activeFolder.totalExpense)}
                       </span>
                     )}
                     {activeFolder.totalIncome > 0 && activeFolder.totalExpense > 0 && (
                       <span
                         className={`font-bold ${
-                          activeFolder.netAmount < 0 ? 'text-rose-700' : 'text-sky-800'
+                          activeFolder.netAmount < 0
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : 'text-sky-800 dark:text-sky-200'
                         }`}
                       >
                         สุทธิ {formatMoney(activeFolder.netAmount, activeFolder.netAmount > 0)}
@@ -643,7 +665,7 @@ export function HistoryTab({
                       type="button"
                       disabled={reopeningId === activeFolder.round.id}
                       onClick={() => handleReopenRound(activeFolder.round!)}
-                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-sky-200 text-sky-700 hover:bg-sky-50 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-sky-200 dark:border-sky-700/70 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <Unlock className="w-3.5 h-3.5" />
                       เปิดรอบกลับหน้าเก็บเงิน
@@ -655,9 +677,9 @@ export function HistoryTab({
             {activeFolder && activeFolder.entries.length > 0 ? (
               renderLedgerTable(activeFolder.entries)
             ) : (
-              <div className="p-10 text-center space-y-2.5 text-slate-500">
-                <FolderOpen className="w-8 h-8 mx-auto text-sky-300" />
-                <p className="text-sm font-medium text-slate-700">
+              <div className="p-10 text-center space-y-2.5 text-slate-500 dark:text-slate-400">
+                <FolderOpen className="w-8 h-8 mx-auto text-sky-300 dark:text-sky-500/70" />
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
                   {searchQuery
                     ? `ไม่พบรายการที่ตรงกับ "${searchQuery}" ในโฟลเดอร์นี้`
                     : 'ยังไม่มีรายการชำระเงินที่อนุมัติแล้วในโฟลเดอร์นี้'}
@@ -667,7 +689,7 @@ export function HistoryTab({
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
-                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-50 text-sky-700 hover:bg-sky-100 text-xs font-semibold cursor-pointer"
+                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-500/25 text-xs font-semibold cursor-pointer"
                     >
                       ล้างคำค้นหา
                     </button>
@@ -675,7 +697,7 @@ export function HistoryTab({
                   <button
                     type="button"
                     onClick={() => setOpenFolderId(null)}
-                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer"
                   >
                     ดูโฟลเดอร์ทั้งหมด
                   </button>
@@ -684,9 +706,9 @@ export function HistoryTab({
             )}
           </div>
         ) : folders.length === 0 ? (
-          <div className="p-10 text-center space-y-2 text-slate-500">
-            <Folder className="w-9 h-9 mx-auto text-sky-300" />
-            <p className="text-sm font-medium text-slate-700">
+          <div className="p-10 text-center space-y-2 text-slate-500 dark:text-slate-400">
+            <Folder className="w-9 h-9 mx-auto text-sky-300 dark:text-sky-500/70" />
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
               {searchQuery
                 ? `ไม่พบโฟลเดอร์หรือรายการที่ตรงกับ "${searchQuery}"`
                 : 'ยังไม่มีประวัติการเก็บเงินหรือธุรกรรมในระบบ'}
@@ -695,7 +717,7 @@ export function HistoryTab({
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="mt-1 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-50 text-sky-700 hover:bg-sky-100 text-xs font-semibold cursor-pointer"
+                className="mt-1 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-500/25 text-xs font-semibold cursor-pointer"
               >
                 ล้างคำค้นหา
               </button>
@@ -732,23 +754,25 @@ export function HistoryTab({
                           <Folder className="w-5 h-5" />
                         )}
                       </span>
-                      <span className="inline-flex items-center gap-0.5 text-xs font-medium text-sky-700 opacity-80 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all">
+                      <span className="inline-flex items-center gap-0.5 text-xs font-medium text-sky-700 dark:text-sky-300 opacity-80 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all">
                         เปิดดู
                         <ChevronRight className="w-4 h-4" />
                       </span>
                     </div>
 
                     <div>
-                      <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-snug line-clamp-2">
+                      <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2">
                         {folder.name}
                       </h3>
-                      <p className="text-xs text-slate-500 mt-1 line-clamp-1">
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-1">
                         {folder.subtitle}
                       </p>
                       {folder.roundProgressLabel && (
                         <p
                           className={`text-xs mt-1 font-medium inline-flex items-center gap-1 ${
-                            folder.isCompletedRound ? 'text-emerald-700' : 'text-sky-700'
+                            folder.isCompletedRound
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-sky-700 dark:text-sky-300'
                           }`}
                         >
                           {folder.isCompletedRound && (
@@ -757,7 +781,7 @@ export function HistoryTab({
                           <span>{folder.roundProgressLabel}</span>
                         </p>
                       )}
-                      <p className="text-xs text-slate-500 mt-1 font-money">
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-money">
                         {folder.entries.length} รายการ
                         {folder.proofCount > 0 ? ` · หลักฐาน ${folder.proofCount} ใบ` : ''}
                       </p>
@@ -765,26 +789,28 @@ export function HistoryTab({
                   </div>
 
                   {/* Folder Financial Summary Footer */}
-                  <div className="pt-3 border-t border-sky-100/80 flex flex-wrap items-center justify-between gap-2 text-xs font-money">
+                  <div className="pt-3 border-t border-sky-100/80 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-2 text-xs font-money">
                     <div className="flex items-center gap-3">
                       {folder.totalIncome > 0 && (
-                        <span className="font-semibold text-emerald-700">
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                           {formatMoney(folder.totalIncome, true)}
                         </span>
                       )}
                       {folder.totalExpense > 0 && (
-                        <span className="font-semibold text-pink-600">
+                        <span className="font-semibold text-pink-600 dark:text-pink-400">
                           -{formatMoney(folder.totalExpense)}
                         </span>
                       )}
                       {folder.totalIncome === 0 && folder.totalExpense === 0 && (
-                        <span className="text-slate-400">฿0</span>
+                        <span className="text-slate-400 dark:text-slate-500">฿0</span>
                       )}
                     </div>
                     {folder.totalIncome > 0 && folder.totalExpense > 0 && (
                       <span
                         className={`font-bold ${
-                          folder.netAmount < 0 ? 'text-rose-700' : 'text-slate-700'
+                          folder.netAmount < 0
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : 'text-slate-700 dark:text-slate-200'
                         }`}
                       >
                         สุทธิ {formatMoney(folder.netAmount)}

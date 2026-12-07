@@ -13,12 +13,11 @@ import { formatThaiBuddhistDate, getTodayIsoDate } from '../utils/formatting';
 import {
   CompressedImageResult,
   compressImageFileWithStats,
-  dataUrlToBlob,
   formatFileSizeLabel,
   RECEIPT_COMPRESS_PRESET,
 } from '../utils/imageCompress';
-import { uploadBlobToDrive } from '../services/driveService';
-import { deleteExpenseDoc, upsertExpense } from '../services/firestoreService';
+import { uploadExpenseReceiptToDrive } from '../services/driveService';
+import { deleteExpenseDoc, LAZY_SLIP_MARKER, upsertExpense } from '../services/firestoreService';
 import { ConfirmModal, Modal } from './CommonModals';
 
 const EXPENSE_CATEGORIES = [
@@ -130,24 +129,26 @@ export function ExpensesTab({
     try {
       let driveFileId = '';
       let driveFileUrl = '';
+      let receiptDataUrl = form.receiptDataUrl;
 
-      // Optionally archive a copy to Drive if connected, while ALWAYS keeping receiptDataUrl permanently in Firestore!
-      if (driveAccessToken && form.receiptDataUrl) {
+      // If Google Drive is connected, archive into organized month folder and clear Firestore base64 to save read quota
+      if (driveAccessToken && receiptDataUrl) {
         try {
-          const safeTitle = form.title.trim().replace(/\s+/g, '_').slice(0, 40);
-          const blob = dataUrlToBlob(form.receiptDataUrl);
-          const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
-          const fileName = `ใบเสร็จ_${safeTitle}_${formatThaiBuddhistDate(form.date)}.${ext}`;
-          const uploaded = await uploadBlobToDrive(
-            driveAccessToken,
-            settings.driveFolderId,
-            fileName,
-            blob,
-          );
+          const uploaded = await uploadExpenseReceiptToDrive({
+            accessToken: driveAccessToken,
+            rootFolderId: settings.driveFolderId,
+            classroomName: settings.classroomName,
+            title: form.title.trim(),
+            category: form.category,
+            date: form.date,
+            amount: amountNum,
+            receiptDataUrl,
+          });
           driveFileId = uploaded.id;
           driveFileUrl = uploaded.webViewLink;
+          receiptDataUrl = '';
         } catch {
-          // Receipt stays safely stored in Firestore permanently
+          // Receipt stays safely stored in Firestore if Drive upload fails
         }
       }
 
@@ -158,13 +159,18 @@ export function ExpensesTab({
         date: form.date,
         recordedBy: form.recordedBy.trim() || 'เหรัญญิก',
         note: form.note.trim(),
-        receiptDataUrl: form.receiptDataUrl, // Permanent evidence — NEVER auto-deleted
+        receiptDataUrl,
         driveFileId,
         driveFileUrl,
       });
 
       setModalOpen(false);
-      onNotify('success', 'บันทึกรายจ่ายและเก็บหลักฐานใบเสร็จถาวรเรียบร้อยแล้ว');
+      onNotify(
+        'success',
+        driveFileId
+          ? 'บันทึกรายจ่ายและจัดเก็บใบเสร็จเข้าโฟลเดอร์ Google Drive เรียบร้อยแล้ว'
+          : 'บันทึกรายจ่ายและเก็บหลักฐานใบเสร็จเรียบร้อยแล้ว',
+      );
     } catch {
       onNotify('error', 'ไม่สามารถบันทึกรายจ่ายได้');
     } finally {
@@ -189,13 +195,13 @@ export function ExpensesTab({
   return (
     <div className="space-y-5">
       <section className="rounded-2xl glass-card-pink overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-pink-100/80 bg-gradient-to-r from-pink-50/45 via-white/60 to-sky-50/45 space-y-4">
+        <div className="p-4 sm:p-5 border-b border-pink-100/80 dark:border-slate-800 bg-gradient-to-r from-pink-50/45 via-white/60 to-sky-50/45 dark:from-slate-800/60 dark:via-slate-900/70 dark:to-slate-800/60 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base sm:text-lg font-bold text-slate-900">รายการรายจ่ายห้องเรียน</h2>
-              <p className="text-xs sm:text-sm text-slate-500">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">รายการรายจ่ายห้องเรียน</h2>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
                 รวมยอดที่แสดง{' '}
-                <strong className="font-money text-pink-600">{formatMoney(filteredTotal)}</strong> ·
+                <strong className="font-money text-pink-600 dark:text-pink-400">{formatMoney(filteredTotal)}</strong> ·
                 เก็บภาพใบเสร็จไว้เป็นหลักฐานถาวร
               </p>
             </div>
@@ -212,14 +218,14 @@ export function ExpensesTab({
             )}
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/90 border border-transparent dark:border-slate-700 rounded-xl overflow-x-auto">
             <button
               type="button"
               onClick={() => setCategoryFilter('all')}
               className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                 categoryFilter === 'all'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               ทั้งหมด ({expenses.length})
@@ -231,8 +237,8 @@ export function ExpensesTab({
                 onClick={() => setCategoryFilter(cat)}
                 className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                   categoryFilter === cat
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {cat}
@@ -242,20 +248,20 @@ export function ExpensesTab({
         </div>
 
         {filteredExpenses.length === 0 ? (
-          <div className="p-10 text-center space-y-2 text-slate-500">
-            <Receipt className="w-8 h-8 mx-auto text-pink-300" />
-            <p className="text-sm font-medium text-slate-700">ยังไม่มีรายการรายจ่ายในหมวดนี้</p>
+          <div className="p-10 text-center space-y-2 text-slate-500 dark:text-slate-400">
+            <Receipt className="w-8 h-8 mx-auto text-pink-300 dark:text-pink-500/70" />
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">ยังไม่มีรายการรายจ่ายในหมวดนี้</p>
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/90">
             {filteredExpenses.map((exp) => (
               <div
                 key={exp.id}
-                className="px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-pink-50/20 transition-colors"
+                className="px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-pink-50/20 dark:hover:bg-slate-800/50 transition-colors"
               >
                 <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
-                    <span className="font-money font-medium text-slate-700">
+                  <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="font-money font-medium text-slate-700 dark:text-slate-200">
                       {formatThaiBuddhistDate(exp.date)}
                     </span>
                     <span aria-hidden="true">·</span>
@@ -263,12 +269,12 @@ export function ExpensesTab({
                     <span aria-hidden="true">·</span>
                     <span>ผู้บันทึก: {exp.recordedBy}</span>
                   </div>
-                  <p className="text-sm sm:text-base font-semibold text-slate-900">{exp.title}</p>
-                  {exp.note && <p className="text-xs text-slate-500">{exp.note}</p>}
+                  <p className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100">{exp.title}</p>
+                  {exp.note && <p className="text-xs text-slate-500 dark:text-slate-400">{exp.note}</p>}
                 </div>
 
                 <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                  <span className="text-base sm:text-lg font-bold font-money text-pink-600">
+                  <span className="text-base sm:text-lg font-bold font-money text-pink-600 dark:text-pink-400">
                     -{formatMoney(exp.amount)}
                   </span>
 
@@ -279,14 +285,16 @@ export function ExpensesTab({
                         onClick={() =>
                           onViewProof(
                             `ใบเสร็จรับเงิน — ${exp.title}`,
-                            exp.receiptDataUrl || undefined,
+                            exp.receiptDataUrl === LAZY_SLIP_MARKER
+                              ? `lazy:expense:${exp.id}`
+                              : exp.receiptDataUrl || undefined,
                             exp.driveFileUrl || undefined,
                             `${formatThaiBuddhistDate(exp.date)} · ${formatMoney(exp.amount)} · บันทึกโดย ${
                               exp.recordedBy
                             }`,
                           )
                         }
-                        className="min-h-[38px] px-3 rounded-xl border border-pink-200 text-pink-700 hover:bg-pink-50 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                        className="min-h-[38px] px-3 rounded-xl border border-pink-200 dark:border-pink-700/70 text-pink-700 dark:text-pink-300 hover:bg-pink-50 dark:hover:bg-pink-500/15 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         ดูใบเสร็จ
@@ -298,7 +306,7 @@ export function ExpensesTab({
                         type="button"
                         onClick={() => setDeletingExpense(exp)}
                         aria-label={`ลบรายจ่าย ${exp.title}`}
-                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -320,7 +328,7 @@ export function ExpensesTab({
       >
         <form onSubmit={handleSaveExpense} className="space-y-4">
           <div>
-            <label htmlFor="exp-title" className="block text-sm font-medium text-slate-700 mb-1">
+            <label htmlFor="exp-title" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
               ชื่อรายการ
             </label>
             <input
@@ -331,13 +339,13 @@ export function ExpensesTab({
               value={form.title}
               onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
               placeholder="เช่น ซื้อปากกาไวท์บอร์ดและแปรงลบกระดาน"
-              className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 focus:border-pink-400 focus:ring-2 focus:ring-pink-100 outline-none text-sm"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-pink-400 focus:ring-2 focus:ring-pink-100 dark:focus:ring-pink-500/30 outline-none text-sm"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="exp-amount" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="exp-amount" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 จำนวนเงิน (บาท)
               </label>
               <input
@@ -349,12 +357,12 @@ export function ExpensesTab({
                 value={form.amount}
                 onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
                 placeholder="0.00"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 focus:border-pink-400 focus:ring-2 focus:ring-pink-100 outline-none text-sm font-money"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-pink-400 focus:ring-2 focus:ring-pink-100 dark:focus:ring-pink-500/30 outline-none text-sm font-money"
               />
             </div>
 
             <div>
-              <label htmlFor="exp-date" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="exp-date" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 วันที่จ่าย
               </label>
               <input
@@ -363,21 +371,21 @@ export function ExpensesTab({
                 required
                 value={form.date}
                 onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 focus:border-pink-400 outline-none text-sm font-money"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:border-pink-400 outline-none text-sm font-money"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="exp-category" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="exp-category" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 หมวดหมู่
               </label>
               <select
                 id="exp-category"
                 value={form.category}
                 onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm bg-white"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-sm"
               >
                 {EXPENSE_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
@@ -388,7 +396,7 @@ export function ExpensesTab({
             </div>
 
             <div>
-              <label htmlFor="exp-recorder" className="block text-sm font-medium text-slate-700 mb-1">
+              <label htmlFor="exp-recorder" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
                 ผู้บันทึก
               </label>
               <input
@@ -398,13 +406,13 @@ export function ExpensesTab({
                 maxLength={100}
                 value={form.recordedBy}
                 onChange={(e) => setForm((f) => ({ ...f, recordedBy: e.target.value }))}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-sm"
               />
             </div>
           </div>
 
           <div>
-            <label htmlFor="exp-note" className="block text-sm font-medium text-slate-700 mb-1">
+            <label htmlFor="exp-note" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
               หมายเหตุ (ไม่บังคับ)
             </label>
             <input
@@ -414,20 +422,20 @@ export function ExpensesTab({
               value={form.note}
               onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))}
               placeholder="ร้านค้า หรือรายละเอียดเพิ่มเติม"
-              className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 text-sm"
             />
           </div>
 
           <div>
-            <label htmlFor="exp-receipt-file" className="block text-sm font-medium text-slate-700 mb-1">
+            <label htmlFor="exp-receipt-file" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
               แนบรูปใบเสร็จรับเงิน (เก็บถาวรในฐานข้อมูล)
             </label>
             <label
               htmlFor="exp-receipt-file"
-              className="flex flex-col items-center justify-center gap-2 p-4 rounded-2xl border-2 border-dashed border-pink-200 bg-pink-50/30 hover:bg-pink-50/60 transition-colors cursor-pointer"
+              className="flex flex-col items-center justify-center gap-2 p-4 rounded-2xl border-2 border-dashed border-pink-200 dark:border-pink-700/60 bg-pink-50/30 dark:bg-slate-800/60 hover:bg-pink-50/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               {compressing ? (
-                <div className="flex items-center gap-2 text-pink-700 text-sm py-3">
+                <div className="flex items-center gap-2 text-pink-700 dark:text-pink-300 text-sm py-3">
                   <Loader2 className="w-5 h-5 animate-spin" /> กำลังบีบอัดรูปใบเสร็จ...
                 </div>
               ) : form.receiptDataUrl ? (
@@ -435,10 +443,10 @@ export function ExpensesTab({
                   <img
                     src={form.receiptDataUrl}
                     alt="ตัวอย่างใบเสร็จ"
-                    className="max-h-48 rounded-xl object-contain border border-slate-200 bg-white"
+                    className="max-h-48 rounded-xl object-contain border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                   />
                   <div className="text-center space-y-0.5">
-                    <span className="text-xs text-pink-700 font-medium">
+                    <span className="text-xs text-pink-700 dark:text-pink-300 font-medium">
                       แตะเพื่อเปลี่ยนรูปใบเสร็จ (บีบอัดแล้ว{' '}
                       {receiptStats
                         ? formatFileSizeLabel(receiptStats.compressedBytes)
@@ -446,7 +454,7 @@ export function ExpensesTab({
                       )
                     </span>
                     {receiptStats && receiptStats.savedPercent > 0 && (
-                      <p className="text-[11px] text-emerald-700">
+                      <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
                         ลดขนาดลง {receiptStats.savedPercent}% จาก{' '}
                         {formatFileSizeLabel(receiptStats.originalBytes)}
                       </p>
@@ -455,9 +463,9 @@ export function ExpensesTab({
                 </div>
               ) : (
                 <div className="text-center py-2 space-y-1">
-                  <ImagePlus className="w-6 h-6 text-pink-500 mx-auto" />
-                  <p className="text-sm font-medium text-slate-700">อัปโหลดรูปใบเสร็จ</p>
-                  <p className="text-xs text-slate-500">ระบบจะย่อและบีบอัดขนาดอัตโนมัติ โดยยังคงรายละเอียดคมชัด</p>
+                  <ImagePlus className="w-6 h-6 text-pink-500 dark:text-pink-400 mx-auto" />
+                  <p className="text-sm font-medium text-slate-700 dark:text-slate-200">อัปโหลดรูปใบเสร็จ</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">ระบบจะย่อและบีบอัดขนาดอัตโนมัติ โดยยังคงรายละเอียดคมชัด</p>
                 </div>
               )}
               <input
@@ -474,7 +482,7 @@ export function ExpensesTab({
             <button
               type="button"
               onClick={() => setModalOpen(false)}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50 cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
             >
               ยกเลิก
             </button>
